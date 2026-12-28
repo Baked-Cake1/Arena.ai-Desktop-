@@ -2956,6 +2956,7 @@ def test_auto_retry_skips_long_rate_limit(web, monkeypatch):
     appmod, c, _cfg, use, sent = web
     appmod._ui_mode, appmod._ui_modality = "direct", "text"
     _no_backoff(appmod, monkeypatch)
+    _cfg["auto_continue"] = False  # this test checks the immediate error
     use(FakeResp(status=429, text="rate limited"))
     ev = events(c.post("/api/chat", json={"message": "hi", "mode": "direct",
                                           "modality": "text", "model_id": "m1", "tools": False}))
@@ -3073,6 +3074,7 @@ def test_usage_telemetry_counts_sends_and_429(web, monkeypatch):
     appmod, c, _cfg, use, _sent = web
     appmod._ui_mode, appmod._ui_modality = "direct", "text"
     _no_backoff(appmod, monkeypatch)
+    _cfg["auto_continue"] = False  # this test checks the immediate error
     use(FakeResp([_tool_line("one")]))
     ev = events(c.post("/api/chat", json={"message": "hi", "mode": "direct",
                                           "modality": "text", "model_id": "m1", "tools": False}))
@@ -3133,6 +3135,7 @@ def test_a_daily_limit_never_moves_to_another_account(web, monkeypatch):
     monkeypatch.setattr(appmod, "_activate_cookie", lambda *a: (switched.append(a), (None, True))[1])
     daily = FakeResp(status=429, text='{"error":"daily spend limit reached"}')
     daily.headers = {"Retry-After": "7200"}
+    cfg["auto_continue"] = False  # this test checks the immediate error
     use(daily)
     ev = events(c.post("/api/chat", json={"message": "hi", "mode": "direct",
                                           "modality": "text", "model_id": "m1", "tools": False}))

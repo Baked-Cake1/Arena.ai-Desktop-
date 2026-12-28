@@ -995,7 +995,9 @@ def _turn_auto(client, content, conv):
             wait = float((fail_err or {}).get("wait") or 0)
         except (TypeError, ValueError):
             wait = 0
-        if code == "rate_limit" and "_rate_account" in conv:
+        # Short waits stay with the in-stream retry below; only longer ones are queued.
+        if (code == "rate_limit" and "_rate_account" in conv
+                and wait > (95 if _pacing_params()["enabled"] else 20)):
             if (conv.get("_rate_rejected") and not conv.get("_delivered") and not saw_artifact
                     and not any(accumulated.values()) and not out and not session_renewed
                     and _rate_defer(conv, send_content, wait)):
