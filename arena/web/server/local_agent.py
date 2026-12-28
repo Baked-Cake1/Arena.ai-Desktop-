@@ -612,11 +612,18 @@ def _agent_run(client: ArenaClient, message: str, conv: dict):
             content = ("[Arena Desktop] Sub-agent delegation is now available in this chat:\n"
                        + delegate_section + "\nUser message:\n" + message)
             conv["delegate_sent"] = True
-    sig_counts: dict = {}
-    key_counts: dict = {}
+    restore = conv.pop("_rate_restore", None) or {}
+    if restore:
+        content = message  # already assembled, including guide or tool results
+    sig_counts = restore.get("signatures", {})
+    key_counts = {tuple(pair): count for pair, count in restore.get("targets", [])}
     loop_notes: list = []
-    for rnd in range(1, agent.MAX_ROUNDS + 1):
+    for rnd in range(restore.get("round", 1), agent.MAX_ROUNDS + 1):
+        if conv.get("_rate_account"):
+            conv["_rate_loop"] = dict(round=rnd, signatures=sig_counts, targets=list(key_counts.items()))
         out = yield from _turn_auto(client, content, conv)
+        if conv.get("_rate_pending"):
+            return total
         if out is None:
             break
         calls = {l: agent.parse_tool_calls(out[l]) for l in lanes}

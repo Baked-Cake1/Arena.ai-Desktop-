@@ -324,6 +324,10 @@ def _turn(client: ArenaClient, content: str, conv: dict):
         v2 = None
         permit = yield from _pacer_acquire(conv)
         try:
+            if conv.get("_rate_attempt") and (_stopped() or _current_account_id() != conv["_rate_account"]
+                    or (conv["_rate_tools"] and _perm_mode() != conv["_rate_permission"])):
+                yield _sse({"type": "error", "code": "cancelled", "message": "Continuation stopped: account or permissions changed."})
+                return None
             r = _send(client, path, body)
             _usage_note_send(conv)
             LOG.info("chat %s: HTTP %s (v2 token sent: %s)", conv["chat_id"][:8], r.status_code, bool(body.get("recaptchaV2Token")))
@@ -344,6 +348,15 @@ def _turn(client: ArenaClient, content: str, conv: dict):
             err = contracts.classify_error(r.status_code, r.text if r.status_code else (r.error or ""),
                                            headers=getattr(r, "headers", None))
             if err["code"] == "rate_limit":
+                if r.status_code == 429 and conv.get("_rate_account"):
+                    conv["_rate_rejected"] = True
+                    reset = contracts._rate_limit_reset(getattr(r, "headers", None))
+                    if reset is not None:
+                        err["wait"] = max(float(err.get("wait") or 0), reset - time.time())
+                    else:
+                        match = re.search(r"try again in\s+(\d+)\s*(second|minute|hour|day)s?\b", r.text[:4096], re.I)
+                        if match:
+                            err["wait"] = int(match[1]) * {"second": 1, "minute": 60, "hour": 3600, "day": 86400}[match[2].lower()]
                 _pacer_note_429(conv, err.get("wait"))
                 _usage_note_429(conv, err)
                 _note_pause(err)
@@ -912,6 +925,7 @@ def _turn_auto(client, content, conv):
         saw_stall = False
         saw_artifact = False
         out = None
+        conv["_rate_rejected"] = False
         conv["_delivered"] = False
         conv["_unfinished"] = False
         gen = _turn(client, send_content, conv)
@@ -981,6 +995,14 @@ def _turn_auto(client, content, conv):
             wait = float((fail_err or {}).get("wait") or 0)
         except (TypeError, ValueError):
             wait = 0
+        if code == "rate_limit" and "_rate_account" in conv:
+            if (conv.get("_rate_rejected") and not conv.get("_delivered") and not saw_artifact
+                    and not any(accumulated.values()) and not out and not session_renewed
+                    and _rate_defer(conv, send_content, wait)):
+                return None
+            for raw_item, _ in held:
+                yield raw_item
+            return merged(out)
         # With pacing on, the resend queues precisely until Arena's reset,
         # so a longer rate-limit window is worth auto-continuing; without
         # pacing only short windows are (immediate retries would just 429).

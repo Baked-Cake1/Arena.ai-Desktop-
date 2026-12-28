@@ -264,7 +264,7 @@ def api_chat_refresh(chat_id):
     data = _load_chat(chat_id)
     if not data:
         return jsonify({"error": "Chat not found", "code": "not_found"}), 404
-    if data.get("tools_guide") or data.get("agent_backend") == "local":
+    if data.get("tools_guide") or data.get("agent_backend") == "local" or _rate_read(chat_id):
         # Local-tool chats: Arena's copy holds the tool guide and every tool
         # result as extra turns. The local transcript is the real one; merging
         # Arena's copy in made those turns bleed into the chat.
