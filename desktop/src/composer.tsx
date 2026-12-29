@@ -22,6 +22,7 @@ import {
 } from "./ui";
 import {
   AGENTS,
+  agentFor,
   CAPS,
   CATALOG,
   choose,
@@ -525,6 +526,11 @@ function NeedPlace({ need }: any) {
             )}
           </PlaceMenu>
         )}
+        {repo && (
+          <Button size="sm" onClick={() => set({ need: null, agentOn: "local" })}>
+            Work on this PC instead
+          </Button>
+        )}
         {!repo && E && s.home && (
           <Button size="sm" title={s.home} onClick={() => E.useHome()}>
             Use my Arena Desktop folder
@@ -664,6 +670,7 @@ function useSlash({ menu, setMenu, take, A, addFile, addSkill }: any) {
       hint: "Frees up space",
       off: !chat,
       run: done(() => {
+        if (E) return void E.compact(chat.id).catch((e: any) => toast(e.message));
         set({ compacted: true });
         toast("Older messages summarised.");
       }),
@@ -745,7 +752,7 @@ function useSlash({ menu, setMenu, take, A, addFile, addSkill }: any) {
       ),
     ];
   if (v === "mode")
-    return [back("Mode"), ...MODES.map((m) => opt(m.id, m.name, s.mode === m.id, () => set({ mode: m.id }), { icon: m.icon }))];
+    return [back("Mode"), ...MODES.map((m) => opt(m.id, m.name, s.mode === m.id, () => set({ mode: m.id, ...(m.id === "agent" && { agentOn: agentFor(s) }) }), { icon: m.icon }))];
   if (v === "type")
     return [
       back("What to make"),
@@ -1165,7 +1172,7 @@ export function Composer({ home }: any) {
               set({
                 mode: v === "agent" ? "agent" : s.source === "arena" ? "battle" : "direct",
                 need: null,
-                ...(v === "agent" && s.source !== "arena" && { agentOn: "local" }),
+                ...(v === "agent" && { agentOn: agentFor(s) }),
               })
             }
             options={[

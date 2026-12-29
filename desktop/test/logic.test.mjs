@@ -11,7 +11,7 @@ const file = path.join(mkdtempSync(path.join(tmpdir(), "arena-ui-")), "logic.mjs
 await build({
   stdin: {
     contents:
-      'export { fitOf, DOCK0, RAIL } from "./src/dock"; export { read, math } from "./src/markdown"; export { shortPath } from "./src/ui"; export { doingNow } from "./src/kit"; export { groupsOf, moveChat } from "./src/sidebar"; export { accentOf, ratio } from "./src/themes"; export { treeOf } from "./src/files"; export { clock } from "./src/limit"; export { apply, saved, lane, textOf, sortCookies, pieces, prose, filesOf, contentsOf, withQuote, splitQuote, cite } from "./src/turns"; export { allowed, chosen, choose, CATALOG } from "./src/data"; export { reader } from "./src/api";',
+      'export { fitOf, DOCK0, RAIL } from "./src/dock"; export { read, math } from "./src/markdown"; export { shortPath } from "./src/ui"; export { doingNow } from "./src/kit"; export { groupsOf, moveChat } from "./src/sidebar"; export { accentOf, ratio } from "./src/themes"; export { treeOf } from "./src/files"; export { clock } from "./src/limit"; export { apply, saved, lane, textOf, sortCookies, pieces, prose, filesOf, contentsOf, withQuote, splitQuote, cite } from "./src/turns"; export { allowed, chosen, choose, CATALOG, agentFor, toolsFor } from "./src/data"; export { reader } from "./src/api";',
     resolveDir: process.cwd(),
     loader: "ts",
   },
@@ -42,6 +42,8 @@ const {
   chosen,
   choose,
   CATALOG,
+  agentFor,
+  toolsFor,
   groupsOf,
   moveChat,
   accentOf,
@@ -392,4 +394,22 @@ test("a limit on one model doesn't pause the whole account", () => {
   assert.ok(turn.error.until > Date.now());
   assert.equal(apply(turn, { type: "error", code: "rate_limit", message: "m", wait: 60 }).limited, 60);
   assert.equal(turn.error.until, undefined);
+});
+
+test("plugins and the agent on this PC keep their tools without a folder", () => {
+  const s = { source: "arena", sync: true, folder: null, servers: { blender: true }, agentOn: "cloud" };
+  assert.equal(toolsFor(s, "direct"), true);
+  assert.equal(toolsFor({ ...s, servers: { blender: false } }, "direct"), false);
+  assert.equal(toolsFor({ ...s, sync: false }, "direct"), false);
+  assert.equal(toolsFor(s, "agent"), false); // arena.ai's own agent only copies files into a folder you picked
+  assert.equal(toolsFor({ ...s, folder: "app" }, "agent"), true);
+  assert.equal(toolsFor({ ...s, agentOn: "local", sync: false, servers: {} }, "agent"), true);
+});
+
+test("Agent starts on this PC until GitHub is connected", () => {
+  const s = { source: "arena", github: false, repo: "", agentOn: "cloud" };
+  assert.equal(agentFor(s), "local");
+  assert.equal(agentFor({ ...s, github: true }), "cloud");
+  assert.equal(agentFor({ ...s, repo: "none" }), "cloud");
+  assert.equal(agentFor({ ...s, github: true, source: "keys" }), "local");
 });

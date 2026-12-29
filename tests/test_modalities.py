@@ -96,6 +96,8 @@ class TestModalities(unittest.TestCase):
         self.assertEqual(get_auto_agent_model(self.mock_models)["id"], "model-webdev-1")
         self.assertEqual(get_auto_agent_model(self.mock_models, preferred_id="model-text-only")["id"], "model-text-only")
         self.assertEqual(get_auto_agent_model(self.mock_models, preferred_id=MAX_ROUTER_ID)["id"], "model-webdev-1")
+        paid_first = [{**m, "premium": m["id"] == "model-webdev-1"} for m in self.mock_models]
+        self.assertNotEqual(get_auto_agent_model(paid_first)["id"], "model-webdev-1")
         self.assertEqual(get_models_for_modality(self.mock_models, "video", mode="battle"), [])
         self.assertEqual(get_router_model(self.mock_models)["id"], MAX_ROUTER_ID)
 

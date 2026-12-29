@@ -325,7 +325,8 @@ def get_auto_agent_model(all_models: List[Dict[str, Any]], preferred_id: Optiona
     Max/routers are deliberately excluded: Agent must keep working when the
     router is absent from an account's catalog.  A previously used non-router
     model is retained when it is still selectable, otherwise the best-ranked
-    selectable text model is used.
+    selectable text model is used: a free one first, because arena.ai refuses
+    paid models on a free account.
     """
     candidates = []
     for model in get_models_for_modality(all_models, "chat", mode="direct"):
@@ -338,7 +339,7 @@ def get_auto_agent_model(all_models: List[Dict[str, Any]], preferred_id: Optiona
         for model in candidates:
             if str(model.get("id")) == str(preferred_id):
                 return model
-    return candidates[0] if candidates else None
+    return min(candidates, key=lambda m: bool(m.get("premium")), default=None)
 
 
 def get_models_for_modality(all_models: List[Dict[str, Any]], modality: str = "chat",

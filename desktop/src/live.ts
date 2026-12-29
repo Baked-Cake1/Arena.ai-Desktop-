@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { get, LIVE, post, stream, upload } from "./api";
 import { apply, cite, lane, saved, withQuote } from "./turns";
-import { CATALOG, chosen, CONNECTORS, kindOf, MODELS, REPOS, SKILLS } from "./data";
+import { CATALOG, chosen, CONNECTORS, kindOf, MODELS, REPOS, SKILLS, toolsFor } from "./data";
 
 /* The engine calls things by its own names. */
 const MODE: any = { battle: "battle", direct: "direct", side: "side-by-side", merge: "merge", agent: "agent" };
@@ -360,7 +360,7 @@ function make(now: any) {
           chat_id: id,
           mode: MODE[mode],
           modality,
-          tools: !!(s.sync && s.folder),
+          tools: toolsFor(s, mode),
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         };
       if (mode === "agent") body.agent_backend = s.agentOn === "cloud" && !own ? "arena" : "local";
@@ -372,7 +372,7 @@ function make(now: any) {
         }
       }
       if (att.length) body.attachments = att.map(({ ok: _, ...x }: any) => x.attachment || x);
-      if (["direct", "side", "merge"].includes(mode) || (own && !two)) body.model_id = idOf(a, kindOf(modality));
+      if (["direct", "side", "merge"].includes(mode) || body.agent_backend === "local" || (own && !two)) body.model_id = idOf(a, kindOf(modality));
       if (["side", "merge"].includes(mode)) body.model_id_b = idOf(b, kindOf(modality));
       await listen(id!, turn, body);
     } catch (e: any) {
@@ -501,9 +501,9 @@ function make(now: any) {
     skills,
     place,
     send,
-    async open(id: string) {
+    async open(id: string, again = false) {
       const c = A().s.chats.find((x: any) => x.id === id);
-      if ((c && (!c.real || c.loaded)) || running.has(id)) return;
+      if ((c && (!c.real || (c.loaded && !again))) || running.has(id)) return;
       try {
         const d = await get(`/api/chats/${encodeURIComponent(id)}`);
         if (d.agent_backend === "arena") coding(id);
@@ -600,7 +600,14 @@ function make(now: any) {
       await chats();
       return String(r.chat_id || r.id || "");
     },
-    compact: (id: string) => post(`/api/chats/${encodeURIComponent(id)}/compact`),
+    /* The next message starts fresh on arena.ai with a summary, and with the tool list the model may have lost. */
+    async compact(id: string) {
+      const c = A().s.chats.find((x: any) => x.id === id);
+      if (c?.agentOn === "cloud") throw new Error("Arena Agent looks after its own memory. Start a new chat if it runs out of room.");
+      const r = await post(`/api/chats/${encodeURIComponent(id)}/compact`);
+      await this.open(id, true);
+      toast(r.notice || "Older messages summarised.");
+    },
     /* arena.ai can't shorten a chat, so going back makes a new one up to that point. The full chat stays in the list. */
     async rewind(c: any, i: number, what: string) {
       const later = c.turns.slice(i),

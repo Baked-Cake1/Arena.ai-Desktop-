@@ -1330,6 +1330,39 @@ def test_chat_body_mode_agent_overrides_direct_global(web):
     assert appmod._ui_mode == "agent"
 
 
+def test_only_screens_that_can_show_the_wait_get_a_queued_continuation(web, monkeypatch):
+    appmod, c, _, use, _ = web
+    monkeypatch.setattr(appmod, "_current_account_id", lambda: "acc")
+    limited = lambda: FakeResp(status=429, text="Try again in 12 minutes.")
+    body = {"message": "hi", "mode": "direct", "modality": "text", "model_id": "m2"}
+    # The 2.0 screens count down by themselves: they get the plain limit error.
+    use(limited())
+    ev = events(c.post("/api/chat", json=body))
+    assert any(e.get("code") == "rate_limit" for e in ev) and "rate_resume" not in ev[-1]
+    cid = ev[0]["chat_id"]
+    assert not appmod._rate_path(cid).exists()
+    use(FakeResp(['a0:"Back"']))
+    assert events(c.post("/api/chat", json={**body, "chat_id": cid}))[-1]["text_a"] == "Back"
+    use(limited())
+    assert events(c.post("/api/chat", json={**body, "rate_resume": True}))[-1]["rate_resume"]["attempt"] == 1
+
+
+def test_pc_agent_uses_the_picked_model_and_the_cloud_agent_refuses_one(web):
+    appmod, c, _, use, sent = web
+    use(FakeResp(['a0:"Done"']))
+    body = {"message": "hi", "mode": "agent", "modality": "text", "agent_backend": "local", "model_id": "m2"}
+    ev = events(c.post("/api/chat", json=body))
+    assert ev[0]["names"] == {"a": "Model Two", "b": None}
+    assert sent[0][1]["modelAId"] == "m2"
+    # A follow-up without a pick keeps the chat's model.
+    use(FakeResp(['a0:"Again"']))
+    events(c.post("/api/chat", json={"message": "more", "chat_id": ev[0]["chat_id"], "mode": "agent", "modality": "text"}))
+    assert sent[-1][1]["modelAId"] == "m2"
+    r = c.post("/api/chat", json={**body, "agent_backend": "arena"})
+    assert r.status_code == 400 and r.get_json()["code"] == "unsupported_selection"
+    assert c.post("/api/chat", json={**body, "model_id": "gone"}).status_code == 400
+
+
 def test_chat_body_mode_direct_overrides_agent_global(web):
     appmod, c, _, use, sent = web
     appmod._ui_mode, appmod._ui_modality = "agent", "text"

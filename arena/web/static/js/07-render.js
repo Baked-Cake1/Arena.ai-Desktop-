@@ -1119,7 +1119,7 @@
     let fence = '', start = -1, count = 0;
     function flush(end) {
       if (start < 0) return;
-      if (count >= 8) out.push('', `> Повторяющиеся строки из точек свёрнуты (${count}).`, '');
+      if (count >= 8) out.push('', `> ${count} repeated dot lines hidden.`, '');
       else for (let i = start; i < end; i++) out.push(lines[i]);
       start = -1;
       count = 0;

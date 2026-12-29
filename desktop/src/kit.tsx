@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { Button, cn, Ctx, EASE, Icon, LogoCtx, Mark, useApp } from "./ui";
-import { allowed, CHATS, CONNECTORS, GROUPS0, MODES, SOURCES, TEXT } from "./data";
+import { agentFor, allowed, CHATS, CONNECTORS, GROUPS0, MODES, SOURCES, TEXT } from "./data";
 import { DOCK0, DockGrid, fitOf, PARTS, RAIL, spotAt } from "./dock";
 import { Panel, Terminal, TitleBar } from "./shell";
 import { Sidebar } from "./sidebar";
@@ -558,7 +558,7 @@ export function App({ screen = "home", theme, logo = "a", layout }: any) {
     if (k === "chat") goto({ name: "chat", id });
     if (k === "mode") {
       goto({ name: "home" });
-      set({ mode: id });
+      set({ mode: id, ...(id === "agent" && { agentOn: agentFor(s) }) });
     }
     if (k === "go") goto({ name: id });
     if (k === "set") goto({ name: "settings", page: id });

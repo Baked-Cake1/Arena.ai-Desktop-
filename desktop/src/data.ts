@@ -18,6 +18,15 @@ export const AGENTS: any = {
   cloud: { name: "Arena Agent", icon: "cloud", desc: "Works in arena.ai's cloud on a GitHub repository. Uses your daily credits." },
   local: { name: "On this PC", icon: "cpu", desc: "Works in a folder on this computer, and asks before it changes things." },
 };
+/* Pressing "Agent" without GitHub connected starts the one that works in a folder on this PC. */
+export const agentFor = (s: any) => (s.source !== "arena" || (!s.github && s.repo !== "none") ? "local" : s.agentOn);
+/* Whether the model may use tools. Plugins work without a folder, and an agent on this PC is nothing without its tools. */
+export const toolsFor = (s: any, mode: string) => {
+  const agent = mode === "agent",
+    cloud = agent && s.agentOn === "cloud" && s.source === "arena";
+  if (agent && !cloud) return true;
+  return !!s.sync && (!!s.folder || (!cloud && Object.values(s.servers || {}).some(Boolean)));
+};
 /* The real catalogue, as arena.ai sent it to the app on 17 December 2026. */
 export const CATALOG: any[] = CAT as any[];
 const LABS: any = {

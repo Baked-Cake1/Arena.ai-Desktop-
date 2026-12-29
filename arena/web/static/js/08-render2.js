@@ -615,13 +615,7 @@
     const task = items.find(i => i.status === 'doing')?.text;
     const line = [waiting, items.length && `${done}/${items.length}`, task,
       items.length && state.checklistTimes?.[id]].filter(Boolean).join(' · ');
-    const catalog = state.models || [];
-    const isAstra = value => /^gpt[\s-]*6[.]?3[\s-]*astra(?:$|[\s-])/i.test(String(value || '').trim());
-    const variants = catalog.filter(m => [m.id, m.name].some(isAstra));
-    const availability = !blind && lanes.some(l => isAstra(l.reportedModel)) ? 'reported'
-      : state.modelsLoading || state.modelsError || !catalog.length ? 'unknown'
-      : !variants.length ? 'not listed' : variants.some(m => m.user_selectable !== false) ? 'listed' : 'not selectable';
-    const models = `Requested → reported: ${names.join(' / ')} · GPT-6.3-Astra: ${availability}`;
+    const models = `Requested → reported: ${names.join(' / ')}`;
     const key = JSON.stringify([id, line, models, pendingRate?.id]);
     if (strip.dataset.key === key) return;
     strip.dataset.key = key;

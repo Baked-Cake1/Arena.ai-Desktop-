@@ -88,7 +88,7 @@
   function rateLabel(job) {
     const n = rateLeft(job);
     const clock = `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
-    return `Лимит Arena · ${n ? `продолжение через ${clock}` : job.paused ? 'ожидание подтверждения' : 'готово к продолжению'} · ${job.attempt}/2`;
+    return `Arena limit · ${n ? `continues in ${clock}` : job.paused ? 'waiting for you' : 'ready to continue'} · ${job.attempt}/2`;
   }
   async function cancelRate(job) {
     if (job.claiming) return;
@@ -100,10 +100,10 @@
     } catch (e) { toast(errorMessage(e), 'error'); rateLoaded = ''; }
   }
   function rateControls(strip, job) {
-    const cancel = el('button', { type: 'button', text: 'Отменить' });
-    const resume = el('button', { type: 'button', text: 'Продолжить' });
+    const cancel = el('button', { type: 'button', text: 'Cancel' });
+    const resume = el('button', { type: 'button', text: 'Continue' });
     resume.disabled = rateLeft(job) > 0 || job.claiming;
-    resume.title = 'Станет доступна после отсчёта. Новые сообщения пока встают в очередь.';
+    resume.title = 'Available when the countdown ends. New messages wait in the queue until then.';
     cancel.disabled = !!job.claiming;
     cancel.onclick = () => void cancelRate(job).then(() => { if (!rateJob(job.cid)) restoreQueuedMessages(job.cid); });
     resume.onclick = () => { job.paused = false; void rateTick(); };
@@ -832,7 +832,7 @@
     }
     if (isOpenChat && state.view === 'chat') renderMessages();
     announce(wasStopped ? "Generation stopped." : generation.ratePending
-      ? "Лимит Arena. Продолжение поставлено в очередь."
+      ? "Arena limit. The answer continues when the wait ends."
       : generation.hadError ? "Generation completed with an error." : "Generation completed.");
     window.setTimeout(() => {
       if (!state.serverError) {
@@ -1132,7 +1132,7 @@
         els.prompt.value = '';
         saveComposerDraft();
         updateComposerState();
-        toast(`В очереди (#${count}) — отправится после продолжения ответа.`, 'info', 'Ожидание лимита');
+        toast(`Queued (#${count}). It is sent after the answer continues.`, 'info', 'Waiting for the limit');
         return;
       }
     }
@@ -1259,7 +1259,7 @@
         } catch { /* non-blocking */ }
       }
       // late status/chat response can never reroute this send to another mode.
-      const body = { message: text, chat_id: chatId, mode: state.mode, modality: state.modality };
+      const body = { message: text, chat_id: chatId, mode: state.mode, modality: state.modality, rate_resume: true };
       try { body.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* optional */ }
       if (state.mode === 'agent') {
         // 'arena' = native Arena Agent Mode streamed in-app; 'local' = the

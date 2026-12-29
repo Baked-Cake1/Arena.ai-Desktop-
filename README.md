@@ -12,7 +12,7 @@
 <div align="center">
   <a href="https://github.com/PlayzAe/arena.ai-desktop/stargazers"><img src="https://img.shields.io/github/stars/PlayzAe/arena.ai-desktop?style=flat-square&color=crimson" alt="GitHub stars" /></a>
   <a href="https://github.com/PlayzAe/arena.ai-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/PlayzAe/arena.ai-desktop?style=flat-square" alt="Latest release" /></a>
-  <img src="https://img.shields.io/badge/version-2.0.0-brightgreen?style=flat-square" alt="Version 2.0.0" />
+  <img src="https://img.shields.io/badge/version-2.1.0-brightgreen?style=flat-square" alt="Version 2.1.0" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS_(beta)-blue?style=flat-square" alt="Windows, Linux and macOS (beta)" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT license" /></a>
 </div>
@@ -41,6 +41,7 @@ Everything you see is new. The old window is gone, and the app now runs on Elect
 ## Contents
 
 - [Download](#download)
+- [What's new in 2.1](#whats-new-in-21)
 - [What's new in 2.0](#whats-new-in-20)
 - [Free and paid on arena.ai](#free-and-paid-on-arenaai)
 - [Before you sign in](#before-you-sign-in)
@@ -71,6 +72,13 @@ Everything is on the [releases page](https://github.com/PlayzAe/arena.ai-desktop
 
 **Windows says it's from an unknown publisher?** The app isn't code-signed, because a certificate costs money every year. Choose **More info**, then **Run anyway**. You can check your file against `SHA256SUMS.txt` first.
 
+## What's new in 2.1
+
+- **The agent works on your PC again.** Press Agent and pick a folder. No GitHub account needed. This one uses the model you pick. Arena Agent, the one on arena.ai, still gets its model from arena.ai.
+- **Compact works again**, and plugins stay on when no folder is picked.
+- **Meshy** is in Plugins: make 3D models from text or pictures. Added by [serafin-meshy](https://github.com/serafin-meshy).
+- **The older browser screens** can continue a chat after an arena.ai pause, with a countdown you can cancel. Added by [kotovasia5120](https://github.com/kotovasia5120).
+
 ## What's new in 2.0
 
 | Battle two models on real code | Arena Agent, from repository to pull request |
@@ -78,7 +86,7 @@ Everything is on the [releases page](https://github.com/PlayzAe/arena.ai-desktop
 | <img src="docs/screenshots/v20-code.png" alt="Two tip calculators built by two hidden models, side by side, with the vote bar below" width="440" /> | <img src="docs/screenshots/v20-agent.png" alt="An agent chat with its steps, its checks and the changed lines" width="440" /> |
 | **Type / for skills and commands** | **Answers with code, tables and maths** |
 | <img src="docs/screenshots/v20-slash.png" alt="The slash menu, listing skills with their size, then settings" width="440" /> | <img src="docs/screenshots/v20-answer.png" alt="An answer with highlighted code and a table, in the light theme" width="440" /> |
-| **112 connectors, set up for you** | **Models that run on your own PC** |
+| **113 connectors, set up for you** | **Models that run on your own PC** |
 | <img src="docs/screenshots/v20-plugins.png" alt="The Plugins page with its list of connectors" width="440" /> | <img src="docs/screenshots/v20-local.png" alt="Models matched to this PC's memory and graphics card" width="440" /> |
 
 - **Pull an old arena.ai chat onto your PC.** Open any project from your arena.ai history, press **Download to this PC**, pick a folder, and it installs what the project needs and runs it.

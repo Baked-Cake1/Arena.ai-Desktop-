@@ -364,7 +364,7 @@ def _rate_generate(client, chat, job):
                 _rate_account=job["account"], _rate_attempt=job["attempt"],
                 _rate_tools=job["tools"], _rate_permission=job["permission"],
                 _rate_workspace=job["workspace"], _rate_restore=job.get("loop"))
-    yield _sse({"type": "notice", "text": f"Лимит Arena · продолжение {job['attempt']}/2"})
+    yield _sse({"type": "notice", "text": f"Arena limit · continuing {job['attempt']}/2"})
     if job["tools"]:
         out = yield from _agent_run(client, job["content"], conv)
     else:
@@ -502,22 +502,33 @@ def _api_chat_impl():
             # a missing pick keeps the chat's current model.
             model_a = model_a or existing.get("model_a")
             model_b = (model_b or existing.get("model_b")) if _ui_mode in ("side-by-side", "merge") else None
-        elif _ui_mode in ("battle", "agent"):
+        elif _ui_mode == "battle":
             model_a = model_b = None
+        elif _ui_mode == "agent":
+            model_a = model_a if existing.get("agent_backend") == "local" else None
+            model_b = None
 
     if _ui_mode == "battle":
         if model_a or model_b:
             return jsonify({"error": "Battle mode does not accept chosen models; Arena selects both models.",
                             "code": "unsupported_selection"}), 400
     elif _ui_mode == "agent":
-        if model_a or model_b:
+        # arena.ai's own agent assigns its model; the agent on this PC is a
+        # Direct chat with tools, so it can use the model picked for it.
+        if model_b or (model_a and (existing.get("agent_backend") or data.get("agent_backend")) != "local"):
             return jsonify({"error": "Agent mode does not accept a chosen model; its model is assigned automatically.",
+                            "code": "unsupported_selection"}), 400
+        allowed_ids = _allowed_model_ids("direct", "text") if model_a else set()
+        if allowed_ids and str(model_a) not in allowed_ids:
+            return jsonify({"error": "That model is not available for this mode and modality in Arena's catalog.",
                             "code": "unsupported_selection"}), 400
         # Never gate Agent on Max.  Prefer an ordinary selectable text model
         # internally; if the catalog is unavailable, build_chat(auto_model)
         # lets Arena assign one.  The chosen ID/name is not shown in Agent UI.
-        auto = _auto_agent_model()
-        model_a = auto.get("model_id", auto.get("id")) if auto else None
+        agent_pick = bool(model_a)
+        if not agent_pick:
+            auto = _auto_agent_model()
+            model_a = auto.get("model_id", auto.get("id")) if auto else None
     else:
         if not model_a:
             return jsonify({"error": "Pick a model first: Direct and Side by Side need one.", "code": "bad_request"}), 400
@@ -698,7 +709,7 @@ def _api_chat_impl():
     if existing_pair[1] == "auto" and (existing.get("messages") or existing.get("eval_id")):
         existing_pair = (existing_pair[0], "text")
     same = bool(existing) and existing_pair == (_ui_mode, _ui_modality)
-    if _ui_mode == "agent" and same:
+    if _ui_mode == "agent" and same and not agent_pick:
         preferred = _auto_agent_model(existing.get("model_a"))
         if preferred:
             model_a = preferred.get("model_id", preferred.get("id"))
@@ -783,7 +794,7 @@ def _api_chat_impl():
                         if rendered.get("chunked") else f"Using skill: {rendered['name']}"
                     )
     ui_mode, ui_modality = _ui_mode, _ui_modality
-    names = {"a": "Agent", "b": None} if _ui_mode == "agent" else {"a": _model_name(model_a), "b": _model_name(model_b)}
+    names = {"a": "Agent", "b": None} if _ui_mode == "agent" and not agent_pick else {"a": _model_name(model_a), "b": _model_name(model_b)}
     dual = mode in ("battle", "side-by-side")
     # Tools: Agent always; other text modes when a folder is chosen and the
     # composer toggle is on (clients that omit "tools" keep the old rule).
@@ -799,7 +810,10 @@ def _api_chat_impl():
     # (parent_id set) cannot delegate further.
     conv["allow_delegate"] = bool(tools_on) and not existing.get("parent_id")
 
-    if ui_mode == "direct" and ui_modality == "text" and not fanout_models and not existing.get("parent_id"):
+    # Only for screens that can show and cancel the wait. The 2.0 screens count
+    # down and resend by themselves, so two timers never send one message.
+    if (data.get("rate_resume") is True and ui_mode == "direct" and ui_modality == "text"
+            and not fanout_models and not existing.get("parent_id")):
         conv.update(_rate_account=_current_account_id(), _rate_attempt=0,
                     _rate_workspace=str(chat_ws or ""), _rate_permission=_perm_mode(),
                     _rate_tools=bool(tools_on))
