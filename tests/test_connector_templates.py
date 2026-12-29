@@ -1,9 +1,12 @@
 """v1.8.0 MCP templates: hosted servers via mcp-remote, runtime checks."""
+import json
 from pathlib import Path
 
 import pytest
 
 from arena import connectors
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _manager(tmp_path):
@@ -21,6 +24,16 @@ def test_issue_19_tripo_and_higgsfield_are_hosted_templates(tmp_path):
     assert presets["higgsfield"]["auth"] == "oauth" and presets["higgsfield"]["needs"] == ["node"]
     entry = connectors.build_preset_entry("higgsfield", tmp_path, {})[1]
     assert entry["args"] == ["-y", "mcp-remote", "https://mcp.higgsfield.ai/mcp"]
+
+
+def test_issue_35_meshy_is_a_hosted_sign_in_template(tmp_path):
+    preset = {p["id"]: p for p in _manager(tmp_path).list()["presets"]}["meshy"]
+    assert preset["category"] == "Design & 3D" and preset["auth"] == "oauth" and preset["needs"] == ["node"]
+    entry = connectors.build_preset_entry("meshy", tmp_path, {})[1]
+    assert entry["command"] == "npx" and entry["args"] == ["-y", "mcp-remote", "https://mcp.meshy.ai/mcp"]
+    # The 2.0 screens only show templates that are also in this list.
+    listed = json.loads((ROOT / "desktop" / "src" / "connectors.json").read_text(encoding="utf-8"))
+    assert ["Meshy", "Design & 3D", "r", preset["description"]] in listed
 
 
 def test_claude_style_connectors_are_all_there_with_logos(tmp_path):
