@@ -61,8 +61,8 @@ Everything is on the [releases page](https://github.com/PlayzAe/arena.ai-desktop
 | --- | --- | --- |
 | Windows 10 and 11 | `Arena-Desktop-Setup.exe` | The installer. No administrator password needed. |
 | Windows 10 and 11 | `Arena-Desktop-Portable.exe` | One file, nothing to install. It unpacks itself each time, so it takes 10 to 20 seconds to open. |
-| Linux | `Arena-Desktop.AppImage` or `.deb` | **Coming soon.** Signing in needs WebKitGTK: `sudo apt install gir1.2-webkit2-4.1` |
-| Mac | `Arena-Desktop-mac-x64.dmg` | **Coming soon, as a beta.** I don't own a Mac, so nobody has tried it on a real one yet. Tell me how it goes. |
+| Linux | `Arena-Desktop.AppImage` or `.deb` | New in 2.1. Signing in needs WebKitGTK: `sudo apt install gir1.2-webkit2-4.1` |
+| Mac | `Arena-Desktop-mac-x64.dmg` | **Beta.** I don't own a Mac, so nobody has tried it on a real one yet. Tell me how it goes. |
 
 <p align="center">
   <img src="docs/screenshots/v20-installer.png" alt="The installer: the logo, 1.9.5 to 2.0.0, and one Update button" width="380" />
@@ -76,6 +76,8 @@ Everything is on the [releases page](https://github.com/PlayzAe/arena.ai-desktop
 
 - **The agent works on your PC again.** Press Agent and pick a folder. No GitHub account needed. This one uses the model you pick. Arena Agent, the one on arena.ai, still gets its model from arena.ai.
 - **Compact works again**, and plugins stay on when no folder is picked.
+- **The installer works on Windows 11 26H2.** The old one installed the app and then said "That didn't work".
+- **Linux and Mac downloads.** The Mac one is a beta.
 - **Meshy** is in Plugins: make 3D models from text or pictures. Added by [serafin-meshy](https://github.com/serafin-meshy).
 - **The older browser screens** can continue a chat after an arena.ai pause, with a countdown you can cancel. Added by [kotovasia5120](https://github.com/kotovasia5120).
 
@@ -197,6 +199,7 @@ cd desktop && npm run check && npm test
 - **"arena.ai has paused this account"**: you sent a lot in a short time. Wait for the countdown. Sending again won't make it faster.
 - **"arena.ai wants a quick check"**: press **Show the window** and tick the box. It shows up more often when you send many messages close together.
 - **The sign-in window doesn't work**: choose **The window doesn't work for me**. It shows you how to paste your sign-in instead, step by step.
+- **The installer says "That didn't work"**: that was the 2.0.0 installer, or the first 2.1.0 one, on Windows 11 26H2. Download `Arena-Desktop-Setup.exe` again.
 - **The engine didn't start**: press **Try again**. If it keeps happening, send me the log: `.arena-personal/desktop.log` in your user folder.
 
 ## What it can't do

@@ -3,6 +3,41 @@
 ; except the uninstaller, and only when its box is ticked.
 !include nsDialogs.nsh
 !include LogicLib.nsh
+!include FileFunc.nsh
+
+; electron-builder does four small jobs through StdUtils.dll, and that file crashes on Windows 11 26H2 while
+; it is being unloaded (0xC0000374). Everything was installed by then, but it looked like a failure.
+; NSIS can do them all by itself, so the file is never loaded.
+!macroundef _StdU_TestParameter ; ${isUpdated} and the like. No ${if} in here, because it's used inside of one.
+!macro _StdU_TestParameter out name
+  Push $CMDLINE
+  !if "${name}" == "allusers"
+    System::Call 'shlwapi::StrStrIW(w s, w " /allusers") p .s'
+  !else if "${name}" == "currentuser"
+    System::Call 'shlwapi::StrStrIW(w s, w " /currentuser") p .s'
+  !else
+    System::Call 'shlwapi::StrStrIW(w s, w " --${name}") p .s'
+  !endif
+  Pop ${out}
+  StrCmp ${out} 0 0 +3
+    StrCpy ${out} "false"
+    Goto +2
+    StrCpy ${out} "true"
+!macroend
+!macroundef _StdU_GetAllParams
+!macro _StdU_GetAllParams out truncate
+  System::Call 'kernel32::GetCommandLine() t .s'
+  Pop ${out}
+!macroend
+!macroundef _StdU_GetParentPath
+!macro _StdU_GetParentPath out path
+  ${GetParent} `${path}` ${out}
+!macroend
+!macroundef _StdU_ExecShlUser
+!macro _StdU_ExecShlUser out file verb args
+  ExecShell `${verb}` `${file}` `${args}` ; this installer is never run as administrator
+  StrCpy ${out} "ok"
+!macroend
 
 !define OLD_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ArenaDesktop" ; versions 1.x
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
@@ -28,9 +63,34 @@
     nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "${ARENA_RUNNING}; & $$f|%{(Get-Process -Id $$_.ProcessId -EA 0)|%{[void]$$_.CloseMainWindow()}}; for($$i=0;$$i -lt 16 -and @(& $$f).Count;$$i++){sleep -m 500}; & $$f|%{Stop-Process -Id $$_.ProcessId -Force -EA 0}; sleep -m 700"`
     Pop $R9
   ${endIf}
+  !ifndef BUILD_UNINSTALLER
+    ReadRegStr $R8 HKCU "${UNINSTALL_REGISTRY_KEY}" "UninstallString" ; "C:\...\Uninstall Arena Desktop.exe" /currentuser
+    ${GetParent} $R8 $oldFolder
+    StrCpy $oldFolder $oldFolder "" 1 ; without the quote
+    ; The uninstallers of 2.0.0 and the first 2.1.0 crash too, and would be tried five times. In the same folder
+    ; they aren't needed: these two folders hold everything that changes between versions, the rest is replaced.
+    ${if} ${FileExists} "$INSTDIR\Uninstall ${PRODUCT_FILENAME}.exe"
+    ${andIf} ${FileExists} "$INSTDIR\resources\*.*"
+      RMDir /r "$INSTDIR\resources"
+      RMDir /r "$INSTDIR\locales"
+      DeleteRegValue HKCU "${UNINSTALL_REGISTRY_KEY}" "UninstallString" ; written again at the end
+    ${endIf}
+  !endif
 !macroend
 
 !ifndef BUILD_UNINSTALLER
+
+Var oldFolder
+; Moving to another folder does run the old uninstaller. What counts is that the old app is gone.
+!macro customUnInstallCheck
+  ${if} $R0 != 0
+  ${andIf} ${FileExists} "$oldFolder\${APP_EXECUTABLE_FILENAME}"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
+    SetErrorLevel 2
+    Quit
+  ${endIf}
+  ClearErrors
+!macroend
 
 Var askDesk
 Var askLogin

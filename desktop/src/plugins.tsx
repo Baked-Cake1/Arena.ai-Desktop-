@@ -64,7 +64,7 @@ function Setup({ p, onDone, onBusy }: any) {
         steps: [{ label: "Set-up", ok: false, detail: e.message }],
       }));
       const steps = got.steps || [];
-      if (!gone.current) setLog([...steps, { label: `Starting ${p.name} and asking what it can do`, busy: true }]);
+      if (!gone.current) setLog([...steps, { label: p.auth === "oauth" ? `Opening ${p.name} in your browser to sign in. This can take half a minute` : `Starting ${p.name} and asking what it can do`, busy: true }]);
       const r = await post("/api/connectors/preset", { preset_id: p.id, values: v }),
         s = r.server || {};
       if (s.error || !["connected", "running"].includes(s.status)) throw new Error(s.error || `${p.name} was added, but it didn't answer.`);

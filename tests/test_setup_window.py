@@ -122,6 +122,13 @@ def test_it_only_says_done_when_the_app_is_there(setup, monkeypatch, tmp_path, c
 
 def test_removing_the_app_deletes_nothing_of_yours_but_its_own_data():
     script = (ROOT / "desktop" / "installer" / "installer.nsh").read_text(encoding="utf-8")
+    # An update clears the app's own program folders, and only where this app is really installed.
+    program = ['"$INSTDIR\\resources"', '"$INSTDIR\\locales"']
+    start = script.index("RMDir /r " + program[0])
+    assert '${FileExists} "$INSTDIR\\Uninstall ${PRODUCT_FILENAME}.exe"' in script[start - 200:start]
+    for folder in program:
+        assert script.count(f"RMDir /r {folder}") == 1
+        script = script.replace(f"RMDir /r {folder}", "")
     gone = re.findall(r"RMDir /r (.+)", script)
     assert gone == ['"$PROFILE\\.arena-personal"', '"$PROFILE\\.arena-cli"', '"$APPDATA\\${PRODUCT_NAME}"']
     before = script[: script.index("RMDir /r")]

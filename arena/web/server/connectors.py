@@ -316,6 +316,8 @@ def api_connectors_preset():
         server = None
         if data.get("connect", True):
             server = CONNECTORS.connect(str(result.get("name") or data.get("preset_id") or ""), timeout=90)
+            if server.get("error"):
+                LOG.info("plugin %s: %s", server.get("name"), str(server["error"])[:300])
             result = CONNECTORS.list()
         return jsonify(dict(result, server=server))
     except Exception as e:
