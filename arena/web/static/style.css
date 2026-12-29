@@ -693,7 +693,9 @@ svg { display: block; }
   min-height: 0;
   overflow: auto;
   overflow-x: hidden;
-  scroll-behavior: smooth;
+  /* Stream updates must not start a smooth scroll. Navigation buttons
+     explicitly request smooth motion when the user chooses to jump. */
+  scroll-behavior: auto;
   scrollbar-gutter: stable;
 }
 .content:focus { outline: none; }

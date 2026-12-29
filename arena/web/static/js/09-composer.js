@@ -703,7 +703,7 @@
     let assistantOrdinal = 0;
 
     const newTurn = (user = null) => {
-      current = { user, lanes: {}, notices: [], error: null, round: null };
+      current = { user, mode: state.mode, modality: state.modality, lanes: {}, notices: [], error: null, round: null };
       turns.push(current);
       assistantOrdinal = 0;
       return current;

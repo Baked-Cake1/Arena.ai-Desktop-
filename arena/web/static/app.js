@@ -3981,11 +3981,25 @@ You can start with a more structured option: one script, short captions, and a c
     }
   }
 
+  // Nothing will send the queue after a cancelled wait, so hand the text back.
+  function restoreQueuedMessages(chatId) {
+    const key = chatId ? String(chatId) : null;
+    if (!key || String(state.activeChatId) !== key || !els.prompt) return;
+    const list = getQueuedList(key);
+    if (!list.length) return;
+    els.prompt.value = [...list, els.prompt.value.trim()].filter(Boolean).join('\n\n');
+    queuedMessages.delete(key);
+    saveComposerDraft();
+    renderQueuedBar();
+    updateComposerState();
+    focusComposer();
+  }
+
   function flushQueuedMessage(chatId) {
     const key = chatId ? String(chatId) : null;
     if (!key || String(state.activeChatId) !== key) return;
     const list = getQueuedList(key);
-    if (!list.length || chatIsGenerating(key) || state.starting || state.historyLoading) return;
+    if (!list.length || rateJob(key) || chatIsGenerating(key) || state.starting || state.historyLoading) return;
     const [nextText, ...rest] = list;
     if (rest.length) queuedMessages.set(key, rest); else queuedMessages.delete(key);
     renderQueuedBar();
@@ -4845,6 +4859,38 @@ You can start with a more structured option: one script, short captions, and a c
     return card;
   }
 
+  // Presentation only. Keep the original stream, offsets, copy and history intact.
+  function compactDotLines(text) {
+    if (!text.includes('.') || text.length < 15) return text;
+    const lines = text.split('\n'), out = [];
+    let fence = '', start = -1, count = 0;
+    function flush(end) {
+      if (start < 0) return;
+      if (count >= 8) out.push('', `> Повторяющиеся строки из точек свёрнуты (${count}).`, '');
+      else for (let i = start; i < end; i++) out.push(lines[i]);
+      start = -1;
+      count = 0;
+    }
+    lines.forEach((line, index) => {
+      const trimmed = line.trim();
+      const marker = trimmed.match(/^(`{3,}|~{3,})/)?.[0];
+      if (fence || marker) {
+        flush(index);
+        if (!fence) fence = marker;
+        else if (marker && marker[0] === fence[0] && marker.length >= fence.length && marker === trimmed) fence = '';
+        out.push(line);
+      } else if (trimmed === '.' || (start >= 0 && !trimmed)) {
+        if (start < 0) start = index;
+        if (trimmed) count++;
+      } else {
+        flush(index);
+        out.push(line);
+      }
+    });
+    flush(lines.length);
+    return out.join('\n');
+  }
+
   function visibleLaneText(lane) {
     // With folder tools, the model's raw reply contains <tool> call blocks.
     // Those are rendered as tool cards; the answer text must not show the
@@ -4868,12 +4914,15 @@ You can start with a more structured option: one script, short captions, and a c
     if (lane.streaming) return null;
     if (!lane.done && !lane.error) return null;
     const bits = [];
+    const visibleLength = visibleLaneText(lane).trim().length;
+    const empty = !visibleLength && !lane.media?.length && !lane.activities?.length;
     if (lane.stopped) bits.push("Stopped");
     else if (lane.error) bits.push("Completed with errors");
-    else bits.push(lane.demo ? "Demo response" : "Response received");
-    const visibleLength = visibleLaneText(lane).trim().length;
+    else if (lane.demo) bits.push("Demo response");
+    else bits.push(empty ? "No answer text" : "Response received");
     if (visibleLength) bits.push(`${visibleLength.toLocaleString('en-US')} chars`);
-    return el('div', { class: 'answer-footnote' }, el('span', { class: 'status-dot is-online' }), el('span', { text: bits.join(' · ') }));
+    const dot = empty && !lane.demo ? 'status-dot' : 'status-dot is-online';
+    return el('div', { class: 'answer-footnote' }, el('span', { class: dot }), el('span', { text: bits.join(' · ') }));
   }
 
   const _laneTypewriters = new WeakMap();
@@ -4971,7 +5020,7 @@ You can start with a more structured option: one script, short captions, and a c
         setTimeout(() => { lane.typewriterUntil = 0; scheduleChatRender(); }, remaining);
       }
     } else {
-      if (visibleText) markdown.appendChild(renderMarkdown(visibleText));
+      if (visibleText) markdown.appendChild(renderMarkdown(compactDotLines(visibleText)));
       if (lane.streaming && lane._runs) fadeTail(markdown, lane._runs);
     }
     if (lane.streaming && visibleText && !showTypewriter) markdown.appendChild(el('span', { class: 'stream-cursor', 'aria-hidden': 'true' }));
@@ -4994,7 +5043,7 @@ You can start with a more structured option: one script, short captions, and a c
         if (at > cursor) {
           flush();
           const piece = rawText.slice(cursor, at);
-          if (piece.trim()) card.appendChild(el('div', { class: 'term-say' }, el('span', { class: 'term-say-dot', 'aria-hidden': 'true', text: '●' }), el('div', { class: 'markdown' }, renderMarkdown(piece.trim()))));
+          if (piece.trim()) card.appendChild(el('div', { class: 'term-say' }, el('span', { class: 'term-say-dot', 'aria-hidden': 'true', text: '●' }), el('div', { class: 'markdown' }, renderMarkdown(compactDotLines(piece.trim())))));
           cursor = at;
         }
         group.push(a);
@@ -5003,7 +5052,7 @@ You can start with a more structured option: one script, short captions, and a c
       const rest = rawText.slice(cursor);
       markdown.textContent = '';
       if (showTypewriter) markdown.appendChild(createThinkingTypewriter());
-      else if (rest.trim()) markdown.appendChild(renderMarkdown(rest.trim()));
+      else if (rest.trim()) markdown.appendChild(renderMarkdown(compactDotLines(rest.trim())));
       if (lane.streaming && rest.trim() && !showTypewriter) markdown.appendChild(el('span', { class: 'stream-cursor', 'aria-hidden': 'true' }));
       const running = renderRunningLine(lane);
       if (running) card.appendChild(running);
@@ -5774,6 +5823,45 @@ You can start with a more structured option: one script, short captions, and a c
     els.usageBarWrap.title = `arena.ai daily credits: ${reading.used}% used${reading.reset ? `, resets at ${reading.reset}` : ''}. Open usage.`;
   }
 
+  function renderSessionStrip() {
+    let strip = document.getElementById('sessionStrip');
+    if (!strip) {
+      strip = el('aside', { id: 'sessionStrip', 'aria-label': 'Session status' });
+      els.messageList.before(strip);
+    }
+    const turn = state.messages.at(-1);
+    strip.hidden = Boolean(state.historyLoading || state.historyError || !turn?.lanes);
+    if (strip.hidden) return;
+    const id = String(state.activeChatId || '');
+    const here = x => !x.chatId || String(x.chatId) === id;
+    const lanes = [turn.lanes.a, turn.lanes.b].filter(Boolean);
+    const blind = turn.mode === 'battle' && !turn.revealed;
+    const names = lanes.map(l => `${l.requestedModel || '—'} → ${blind ? 'hidden' : l.reportedModel || '—'}`);
+    const pendingRate = typeof rateJob === 'function' && rateJob(id);
+    const waiting = pendingRate ? rateLabel(pendingRate) : state.pendingPermissions.some(here) ? 'Awaiting approval'
+      : state.pendingQuestions?.some(here) ? 'Awaiting reply'
+      : turn.error ? 'Error' : lanes.some(l => l.streaming) ? 'Running' : 'Idle';
+    const items = activeTodos();
+    const done = items.filter(i => i.status === 'done').length;
+    const task = items.find(i => i.status === 'doing')?.text;
+    const line = [waiting, items.length && `${done}/${items.length}`, task,
+      items.length && state.checklistTimes?.[id]].filter(Boolean).join(' · ');
+    const catalog = state.models || [];
+    const isAstra = value => /^gpt[\s-]*6[.]?3[\s-]*astra(?:$|[\s-])/i.test(String(value || '').trim());
+    const variants = catalog.filter(m => [m.id, m.name].some(isAstra));
+    const availability = !blind && lanes.some(l => isAstra(l.reportedModel)) ? 'reported'
+      : state.modelsLoading || state.modelsError || !catalog.length ? 'unknown'
+      : !variants.length ? 'not listed' : variants.some(m => m.user_selectable !== false) ? 'listed' : 'not selectable';
+    const models = `Requested → reported: ${names.join(' / ')} · GPT-6.3-Astra: ${availability}`;
+    const key = JSON.stringify([id, line, models, pendingRate?.id]);
+    if (strip.dataset.key === key) return;
+    strip.dataset.key = key;
+    strip.replaceChildren(el('strong', { text: line, title: line }),
+      el('small', { text: models, title: models }));
+    if (pendingRate) rateControls(strip, pendingRate);
+    if (items.length) strip.append(el('progress', { max: String(items.length), value: String(done), 'aria-label': 'Tasks completed' }));
+  }
+
   function activeTodos() {
     const items = state.chatTodos[String(state.activeChatId || '')];
     return Array.isArray(items) ? items.filter((it) => it && it.text) : [];
@@ -5823,7 +5911,11 @@ You can start with a more structured option: one script, short captions, and a c
     if (!els.messageList) return;
     const content = els.content;
     const previousScroll = content?.scrollTop || 0;
-    const wasNearBottom = content ? content.scrollHeight - content.scrollTop - content.clientHeight < 140 : true;
+    // Only follow a pinned transcript. Allow fractional CSS pixel rounding,
+    // not a whole wheel notch. Measure before changing the session header.
+    const pinned = !preserveScroll || !content ||
+      content.scrollHeight - previousScroll - content.clientHeight <= 1;
+    renderSessionStrip();
     clear(els.messageList);
 
     if (state.historyLoading) {
@@ -5886,14 +5978,10 @@ You can start with a more structured option: one script, short captions, and a c
     if (todos) els.messageList.appendChild(todos);
 
     if (content) {
-      if (!preserveScroll || wasNearBottom) {
-        requestAnimationFrame(() => {
-          if (!content) return;
-          content.scrollTop = content.scrollHeight;
-        });
-      } else {
-        content.scrollTop = previousScroll;
-      }
+      // Restore before paint: a deferred write can override a newer wheel
+      // event or move the next chat. Do not interrupt an explicit jump.
+      const target = pinned ? Math.max(0, content.scrollHeight - content.clientHeight) : previousScroll;
+      if (content.scrollTop !== target) content.scrollTo({ top: target, behavior: 'instant' });
     }
     updateArtifactCount();
   }
@@ -5910,8 +5998,8 @@ You can start with a more structured option: one script, short captions, and a c
     if (!els.chatView) return;
     renderChatHead();
     renderChallenge();
-    renderMessages({ preserveScroll: false });
     setView('chat');
+    renderMessages({ preserveScroll: false });
   }
 
   function updateArtifactCount() {
@@ -6802,7 +6890,7 @@ You can start with a more structured option: one script, short captions, and a c
     let assistantOrdinal = 0;
 
     const newTurn = (user = null) => {
-      current = { user, lanes: {}, notices: [], error: null, round: null };
+      current = { user, mode: state.mode, modality: state.modality, lanes: {}, notices: [], error: null, round: null };
       turns.push(current);
       assistantOrdinal = 0;
       return current;
@@ -7567,6 +7655,100 @@ You can start with a more structured option: one script, short captions, and a c
     if (behind) _pacerTimer = setTimeout(pacerTick, 33);
   }
 
+  const rateJobs = new Map();
+  let rateBusy = false, rateLoaded = '', rateRefresh = 0;
+  function rateJob(id) {
+    const job = rateJobs.get(String(id));
+    return job && job.account === state.currentAccountId ? job : null;
+  }
+  function rateLeft(job) {
+    const until = Math.max(...[...rateJobs.values()].filter(j => j.account === job.account).map(j => j.due));
+    return Math.max(0, Math.ceil(until - Date.now() / 1000));
+  }
+  function rateLabel(job) {
+    const n = rateLeft(job);
+    const clock = `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+    return `Лимит Arena · ${n ? `продолжение через ${clock}` : job.paused ? 'ожидание подтверждения' : 'готово к продолжению'} · ${job.attempt}/2`;
+  }
+  async function cancelRate(job) {
+    if (job.claiming) return;
+    job.paused = true;
+    try {
+      await API.request('/api/rate-resume', { method: 'POST', body: { cid: job.cid, id: job.id } });
+      if (rateJobs.get(job.cid) === job) rateJobs.delete(job.cid);
+      renderSessionStrip();
+    } catch (e) { toast(errorMessage(e), 'error'); rateLoaded = ''; }
+  }
+  function rateControls(strip, job) {
+    const cancel = el('button', { type: 'button', text: 'Отменить' });
+    const resume = el('button', { type: 'button', text: 'Продолжить' });
+    resume.disabled = rateLeft(job) > 0 || job.claiming;
+    resume.title = 'Станет доступна после отсчёта. Новые сообщения пока встают в очередь.';
+    cancel.disabled = !!job.claiming;
+    cancel.onclick = () => void cancelRate(job).then(() => { if (!rateJob(job.cid)) restoreQueuedMessages(job.cid); });
+    resume.onclick = () => { job.paused = false; void rateTick(); };
+    strip.append(el('div', { class: 'rate-actions' }, resume, cancel));
+  }
+  async function rateTick() {
+    if (rateBusy || state.demo || !state.authenticated || !state.currentAccountId || state.serverError) return;
+    rateBusy = true;
+    try {
+      const account = state.currentAccountId;
+      if (rateLoaded !== account || Date.now() > rateRefresh) {
+        rateRefresh = Date.now() + 30000;
+        const { jobs } = await API.request('/api/rate-resume');
+        if (account !== state.currentAccountId) return;
+        for (const [cid, j] of rateJobs) {
+          if (j.account === account && !jobs.some(x => x.id === j.id) && !chatIsGenerating(cid)) rateJobs.delete(cid);
+        }
+        for (const j of jobs) if (rateJobs.get(j.cid)?.id !== j.id) rateJobs.set(j.cid, j);
+        rateLoaded = account;
+        if (state.view === 'chat') renderSessionStrip();
+      }
+      if (state.historyLoading) return;
+      const active = String(state.activeChatId || '');
+      if (rateJob(active) && state.view === 'chat') renderSessionStrip();
+      if (state.starting || state.stopping || anyGenerationRunning() || state.remoteBusy
+          || state.appSettings?.auto_continue === false) return;
+      // Never open a different chat or mutate the composer to service the queue.
+      // Background replies require a live transcript. After restart, wait until
+      // the user has opened that chat and its workspace has been restored.
+      const transcript = j => j.cid === active ? state.messages : state.chatTurns?.[j.cid];
+      const job = [...rateJobs.values()].filter(j => j.account === account && !j.paused && !rateLeft(j)
+        && !(j.cid === active && state.historyError) && transcript(j)?.at(-1)?.lanes?.a
+        && (transcript(j).at(-1).mode || (j.cid === active && state.mode)) === 'direct')
+        .sort((a, b) => a.due - b.due)[0];
+      if (!job) return;
+      const turn = transcript(job).at(-1);
+      const controller = new AbortController();
+      const generation = { turn, controller, chatId: job.cid, hadError: false, done: false,
+        finished: false, abortTimer: null, stopRequested: false };
+      job.claiming = true;
+      rateJobs.delete(job.cid);
+      turn.lanes.a.streaming = true;
+      turn.lanes.a.done = false;
+      turn.lanes.a.requestedModel = getModel(job.model)?.name || job.model;
+      state.generations.set(job.cid, generation);
+      syncGenerationState();
+      if (job.cid === active && state.view === 'chat') renderMessages();
+      updateComposerState();
+      try {
+        await API.streamChat({ chat_id: job.cid, resume_id: job.id }, e => handleStreamEvent(e, generation), controller.signal);
+      } catch (e) {
+        if (!generation.done && !generation.stopRequested) {
+          job.paused = true;
+          job.claiming = false;
+          rateJobs.set(job.cid, job);
+          rateLoaded = '';
+          markGenerationError(generation, errorMessage(e));
+          toast(errorMessage(e), 'error');
+        }
+      } finally { finishGeneration(generation, { aborted: controller.signal.aborted }); }
+    } catch (e) { rateLoaded = state.currentAccountId; console.warn('Rate queue unavailable', e); }
+    finally { rateBusy = false; }
+  }
+  window.setInterval(() => void rateTick(), 1000);
+
   function handleStreamEvent(event, generation) {
     if (!event || typeof event !== 'object') return;
     const type = String(event.type || '').toLowerCase();
@@ -7605,10 +7787,11 @@ You can start with a more structured option: one script, short captions, and a c
       // The existing backend emits names as {a, b}, not a models array.
       if (event.names?.a && !metaModels.a) metaModels.a = { id: 'a', name: String(event.names.a), org: '', color: '', capabilities: [] };
       if (event.names?.b && !metaModels.b) metaModels.b = { id: 'b', name: String(event.names.b), org: '', color: '', capabilities: [] };
-      const activeModel = event.model_id ? normalizeModel(event.model_id) : null;
+      const activeModel = normalizeMetaModel(event.model_id);
       const modelA = metaModels.a || activeModel;
       if (modelA) {
         const lane = turnLane(turn, 'a');
+        lane.reportedModel = modelA.name || modelA.id;
         lane.modelId = modelA.id;
         lane.modelName = modelA.name;
         lane.modelOrg = modelA.org;
@@ -7616,6 +7799,7 @@ You can start with a more structured option: one script, short captions, and a c
       }
       if (metaModels.b) {
         const lane = turnLane(turn, 'b');
+        lane.reportedModel = metaModels.b.name || metaModels.b.id;
         lane.modelId = metaModels.b.id;
         lane.modelName = metaModels.b.name;
         lane.modelOrg = metaModels.b.org;
@@ -7653,6 +7837,12 @@ You can start with a more structured option: one script, short captions, and a c
         lane.text += delta;
         if (lane.streaming) paceLane(lane, delta.length);
         clearRetryNote(lane);
+      }
+      if (event.model_id) {
+        const reported = typeof event.model_id === 'string'
+          ? getModel(event.model_id)?.name || event.model_id
+          : normalizeModel(event.model_id)?.name;
+        if (reported) lane.reportedModel = reported;
       }
       if (event.model_id && !lane.modelId) {
         const model = normalizeModel(event.model_id);
@@ -7806,6 +7996,7 @@ You can start with a more structured option: one script, short captions, and a c
     if (type === 'todos') {
       const tchat = String(event.chat_id || generation.chatId || '');
       if (tchat && Array.isArray(event.items)) {
+        (state.checklistTimes ??= Object.create(null))[tchat] = new Date().toLocaleTimeString();
         state.chatTodos[tchat] = event.items.map((it) => ({
           text: textValue(it?.text),
           status: it?.status === 'done' ? 'done' : (it?.status === 'doing' ? 'doing' : 'pending')
@@ -8053,6 +8244,11 @@ You can start with a more structured option: one script, short captions, and a c
     }
     if (type === 'done') {
       generation.done = true;
+      if (event.rate_resume) {
+        generation.ratePending = true; // a scheduled pause is not a failed turn
+        rateJobs.set(event.rate_resume.cid, event.rate_resume);
+        if (generation.stopRequested) void cancelRate(event.rate_resume);
+      }
       if (typeof event.history_chars === 'number' && String(event.chat_id) === String(state.activeChatId)) {
         state.historyChars = event.history_chars;
       }
@@ -8105,11 +8301,13 @@ You can start with a more structured option: one script, short captions, and a c
     }
     laneA.streaming = true;
     laneA.typewriterUntil = Date.now() + 1800;
+    laneA.requestedModel = allowsManualModels() ? laneA.modelName : 'Auto';
     lanes.a = laneA;
     if (mode === 'battle' || twoModels(mode)) {
       const laneB = emptyLane('b', currentModelB());
       laneB.streaming = true;
       laneB.typewriterUntil = Date.now() + 1800;
+      laneB.requestedModel = allowsManualModels() ? laneB.modelName : 'Auto';
       lanes.b = laneB;
     }
     return {
@@ -8200,7 +8398,7 @@ You can start with a more structured option: one script, short captions, and a c
       [6, 15, 35, 70].forEach((secs) => setTimeout(() => { void loadChats({ silent: true }); }, secs * 1000));
     }
     const isOpenChat = genChatId && String(state.activeChatId) === genChatId;
-    if (genChatId && !isOpenChat && !generation.hadError && !wasStopped && generation.done) {
+    if (genChatId && !isOpenChat && !generation.ratePending && !generation.hadError && !wasStopped && generation.done) {
       // Finished in the background: the sidebar shows a check until opened.
       state.unreadDone.add(genChatId);
       saveUnreadDone();
@@ -8208,10 +8406,14 @@ You can start with a more structured option: one script, short captions, and a c
       toast(`“${truncate(finishedChat?.title || 'Chat', 40)}” is done.`, 'success', 'Generation finished');
     }
     syncGenerationState();
-    maybePlayDoneSound(generation, { wasStopped });
-    if (!wasStopped && !generation.hadError && generation.done) flushQueuedMessage(genChatId);
+    if (!generation.ratePending) {
+      maybePlayDoneSound(generation, { wasStopped });
+      if (!wasStopped && !generation.hadError && generation.done) flushQueuedMessage(genChatId);
+    }
     if (isOpenChat && state.view === 'chat') renderMessages();
-    announce(generation.hadError ? "Generation completed with an error." : wasStopped ? "Generation stopped." : "Generation completed.");
+    announce(wasStopped ? "Generation stopped." : generation.ratePending
+      ? "Лимит Arena. Продолжение поставлено в очередь."
+      : generation.hadError ? "Generation completed with an error." : "Generation completed.");
     window.setTimeout(() => {
       if (!state.serverError) {
         void loadChats({ silent: true });
@@ -8501,6 +8703,19 @@ You can start with a more structured option: one script, short captions, and a c
   }
 
   async function sendMessage() {
+    if (rateJob(state.activeChatId)) {
+      const waitingText = els.prompt?.value.trim() || '';
+      // Slash commands run locally, so the rate limit does not hold them back.
+      if (!waitingText.startsWith('/')) {
+        if (!waitingText) { focusComposer(); return; }
+        const count = enqueueMessage(state.activeChatId, waitingText);
+        els.prompt.value = '';
+        saveComposerDraft();
+        updateComposerState();
+        toast(`В очереди (#${count}) — отправится после продолжения ответа.`, 'info', 'Ожидание лимита');
+        return;
+      }
+    }
     if (state.starting) return;
     if (chatIsGenerating(state.activeChatId)) {
       const queuedText = els.prompt?.value.trim() || '';
@@ -11001,7 +11216,7 @@ You can start with a more structured option: one script, short captions, and a c
         state.appSettings = { ...(state.appSettings || {}), auto_continue: acToggle.checked };
       });
       wrap.appendChild(el('label', { class: 'setting-toggle-row' },
-        el('span', { text: 'Auto-continue on error (up to 2 attempts)' }),
+        el('span', { text: 'Auto-continue on error and wait for Arena limits (Direct text, up to 2 attempts)' }),
         el('span', { class: 'switch' }, acToggle, el('span', { class: 'switch-track', 'aria-hidden': 'true' }))));
       const pacingToggle = el('input', { type: 'checkbox', class: 'switch-input', checked: cfg.pacing !== false, 'aria-label': 'Pace requests to avoid Arena rate limits' });
       const pacingPreset = el('select', { class: 'input', 'aria-label': 'Pacing strength' },

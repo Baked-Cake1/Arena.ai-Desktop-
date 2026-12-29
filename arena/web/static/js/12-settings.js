@@ -981,7 +981,7 @@
         state.appSettings = { ...(state.appSettings || {}), auto_continue: acToggle.checked };
       });
       wrap.appendChild(el('label', { class: 'setting-toggle-row' },
-        el('span', { text: 'Auto-continue on error (up to 2 attempts)' }),
+        el('span', { text: 'Auto-continue on error and wait for Arena limits (Direct text, up to 2 attempts)' }),
         el('span', { class: 'switch' }, acToggle, el('span', { class: 'switch-track', 'aria-hidden': 'true' }))));
       const pacingToggle = el('input', { type: 'checkbox', class: 'switch-input', checked: cfg.pacing !== false, 'aria-label': 'Pace requests to avoid Arena rate limits' });
       const pacingPreset = el('select', { class: 'input', 'aria-label': 'Pacing strength' },

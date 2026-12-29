@@ -592,6 +592,45 @@
     els.usageBarWrap.title = `arena.ai daily credits: ${reading.used}% used${reading.reset ? `, resets at ${reading.reset}` : ''}. Open usage.`;
   }
 
+  function renderSessionStrip() {
+    let strip = document.getElementById('sessionStrip');
+    if (!strip) {
+      strip = el('aside', { id: 'sessionStrip', 'aria-label': 'Session status' });
+      els.messageList.before(strip);
+    }
+    const turn = state.messages.at(-1);
+    strip.hidden = Boolean(state.historyLoading || state.historyError || !turn?.lanes);
+    if (strip.hidden) return;
+    const id = String(state.activeChatId || '');
+    const here = x => !x.chatId || String(x.chatId) === id;
+    const lanes = [turn.lanes.a, turn.lanes.b].filter(Boolean);
+    const blind = turn.mode === 'battle' && !turn.revealed;
+    const names = lanes.map(l => `${l.requestedModel || '—'} → ${blind ? 'hidden' : l.reportedModel || '—'}`);
+    const pendingRate = typeof rateJob === 'function' && rateJob(id);
+    const waiting = pendingRate ? rateLabel(pendingRate) : state.pendingPermissions.some(here) ? 'Awaiting approval'
+      : state.pendingQuestions?.some(here) ? 'Awaiting reply'
+      : turn.error ? 'Error' : lanes.some(l => l.streaming) ? 'Running' : 'Idle';
+    const items = activeTodos();
+    const done = items.filter(i => i.status === 'done').length;
+    const task = items.find(i => i.status === 'doing')?.text;
+    const line = [waiting, items.length && `${done}/${items.length}`, task,
+      items.length && state.checklistTimes?.[id]].filter(Boolean).join(' · ');
+    const catalog = state.models || [];
+    const isAstra = value => /^gpt[\s-]*6[.]?3[\s-]*astra(?:$|[\s-])/i.test(String(value || '').trim());
+    const variants = catalog.filter(m => [m.id, m.name].some(isAstra));
+    const availability = !blind && lanes.some(l => isAstra(l.reportedModel)) ? 'reported'
+      : state.modelsLoading || state.modelsError || !catalog.length ? 'unknown'
+      : !variants.length ? 'not listed' : variants.some(m => m.user_selectable !== false) ? 'listed' : 'not selectable';
+    const models = `Requested → reported: ${names.join(' / ')} · GPT-6.3-Astra: ${availability}`;
+    const key = JSON.stringify([id, line, models, pendingRate?.id]);
+    if (strip.dataset.key === key) return;
+    strip.dataset.key = key;
+    strip.replaceChildren(el('strong', { text: line, title: line }),
+      el('small', { text: models, title: models }));
+    if (pendingRate) rateControls(strip, pendingRate);
+    if (items.length) strip.append(el('progress', { max: String(items.length), value: String(done), 'aria-label': 'Tasks completed' }));
+  }
+
   function activeTodos() {
     const items = state.chatTodos[String(state.activeChatId || '')];
     return Array.isArray(items) ? items.filter((it) => it && it.text) : [];
@@ -641,7 +680,11 @@
     if (!els.messageList) return;
     const content = els.content;
     const previousScroll = content?.scrollTop || 0;
-    const wasNearBottom = content ? content.scrollHeight - content.scrollTop - content.clientHeight < 140 : true;
+    // Only follow a pinned transcript. Allow fractional CSS pixel rounding,
+    // not a whole wheel notch. Measure before changing the session header.
+    const pinned = !preserveScroll || !content ||
+      content.scrollHeight - previousScroll - content.clientHeight <= 1;
+    renderSessionStrip();
     clear(els.messageList);
 
     if (state.historyLoading) {
@@ -704,14 +747,10 @@
     if (todos) els.messageList.appendChild(todos);
 
     if (content) {
-      if (!preserveScroll || wasNearBottom) {
-        requestAnimationFrame(() => {
-          if (!content) return;
-          content.scrollTop = content.scrollHeight;
-        });
-      } else {
-        content.scrollTop = previousScroll;
-      }
+      // Restore before paint: a deferred write can override a newer wheel
+      // event or move the next chat. Do not interrupt an explicit jump.
+      const target = pinned ? Math.max(0, content.scrollHeight - content.clientHeight) : previousScroll;
+      if (content.scrollTop !== target) content.scrollTo({ top: target, behavior: 'instant' });
     }
     updateArtifactCount();
   }
@@ -728,8 +767,8 @@
     if (!els.chatView) return;
     renderChatHead();
     renderChallenge();
-    renderMessages({ preserveScroll: false });
     setView('chat');
+    renderMessages({ preserveScroll: false });
   }
 
   function updateArtifactCount() {

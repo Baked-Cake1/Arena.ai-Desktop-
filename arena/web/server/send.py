@@ -228,12 +228,185 @@ def _has_enabled_mcp() -> bool:
         return False
 
 
+# Only a rejected HTTP request can be resumed. Never persist client objects,
+# credentials or the full conversation in the queue. One private file per chat.
+def _rate_path(cid):
+    return CHATS_DIR / cid / ".rate-resume.json"
+
+
+def _rate_stamp(chat):
+    fields = ("id", "account_id", "mode", "modality", "workspace", "eval_id", "model_a", "messages")
+    raw = json.dumps([chat.get(k) for k in fields], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _rate_read(cid):
+    try:
+        job = json.loads(_rate_path(cid).read_text(encoding="utf-8"))
+        if job.get("cid") == cid and job.get("expires", 0) > time.time():
+            return job
+        _rate_path(cid).unlink(missing_ok=True)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, TypeError, AttributeError):
+        LOG.warning("Cannot read continuation for %s", cid)
+    return None
+
+
+def _rate_public(job):
+    return {k: job[k] for k in ("cid", "id", "account", "due", "attempt", "model", "tools")}
+
+
+def _rate_defer(conv, content, wait):
+    account = conv.get("_rate_account")
+    attempt = conv.get("_rate_attempt", 0) + 1
+    if (not account or account != _current_account_id() or attempt > 2 or
+            not _auto_continue_on() or _stopped() or not 0 < wait <= 604800):
+        return False
+    now = time.time()
+    due = now + wait + 1
+    conv["_rate_pending"] = dict(
+        cid=conv["chat_id"], id=uuid.uuid4().hex, account=account, due=due,
+        expires=due + 86400, attempt=attempt, model=conv["model_a"],
+        tools=conv["_rate_tools"], permission=conv["_rate_permission"],
+        workspace=conv["_rate_workspace"], content=content,
+        loop=conv.get("_rate_loop"), attachments=conv.get("attachments"))
+    _tl.error = None
+    return True
+
+
+def _rate_commit(conv, done):
+    job = conv.get("_rate_pending")
+    if not job:
+        return
+    with _chat_setup_lock:
+        cid = job["cid"]
+        chat = _load_chat(cid) or {}
+        if (_stopped() or not _auto_continue_on() or not chat or
+                chat.get("account_id") != job["account"] or _current_account_id() != job["account"]):
+            done["error"] = "Rate limit: automatic continuation cancelled."
+            return
+        job["stamp"] = _rate_stamp(chat)
+        write_private(_rate_path(cid), json.dumps(job, ensure_ascii=False))
+        done["rate_resume"] = _rate_public(job)
+
+
+@app.route("/api/rate-resume", methods=["GET", "POST"])
+def api_rate_resume():
+    with _chat_setup_lock:
+        account = _current_account_id()
+        if not account or _own_mode():
+            return jsonify({"jobs": []})
+        if request.method == "POST":
+            data = request.get_json(silent=True) or {}
+            cid = data.get("cid")
+            if not isinstance(cid, str) or not _validate_chat_id(cid):
+                return jsonify({"error": "Invalid chat"}), 400
+            job = _rate_read(cid)
+            if job and job["account"] == account and job["id"] == data.get("id"):
+                _rate_path(cid).unlink(missing_ok=True)
+                return jsonify({"ok": True})
+            return jsonify({"error": "Continuation already changed"}), 409
+        jobs = []
+        for path in CHATS_DIR.glob("*/.rate-resume.json"):
+            cid = path.parent.name
+            if _validate_chat_id(cid):
+                job = _rate_read(cid)
+                if job and job["account"] == account:
+                    if not _auto_continue_on() or job["stamp"] != _rate_stamp(_load_chat(cid) or {}):
+                        path.unlink(missing_ok=True)
+                    else:
+                        jobs.append(_rate_public(job))
+        return jsonify({"jobs": jobs})
+
+
+def _rate_claim(data):
+    cid = data.get("chat_id")
+    if not isinstance(cid, str) or not _validate_chat_id(cid):
+        return jsonify({"error": "Invalid chat"}), 400
+    job = _rate_read(cid)
+    chat = _load_chat(cid) or {}
+    if (not job or job["id"] != data.get("resume_id") or _own_mode()
+            or not _auto_continue_on() or _current_account_id() != job["account"]
+            or job["stamp"] != _rate_stamp(chat) or _chat_generating(cid)
+            or time.time() < job["due"]):
+        return jsonify({"error": "Continuation no longer ready or chat changed."}), 409
+    if job["tools"] and (job["permission"] != _perm_mode()
+                          or str(_chosen_ws() or "") != job["workspace"]):
+        return jsonify({"error": "Restore the original workspace and permissions to continue."}), 409
+    allowed = _allowed_model_ids("direct", "text")
+    if allowed and str(job["model"]) not in allowed:
+        return jsonify({"error": "Original model unavailable."}), 409
+    client = get_client()
+    if not _signed_in_somewhere(client):
+        return jsonify({"error": "Sign in first."}), 401
+    # Consume before dispatch under the same lock as send/cancel: fail closed
+    # even if the client disconnects before receiving the first stream event.
+    _rate_path(cid).unlink()
+    return Response(stream_with_context(_sse_wrap(
+        _rate_generate(client, chat, job), chat_id=cid, workspace_dir=job["workspace"] or None)),
+        mimetype="text/event-stream", headers={"Cache-Control": "no-store"})
+
+
+def _rate_generate(client, chat, job):
+    global _conversation_history
+    _tl.error = None
+    cid = job["cid"]
+    history = chat["messages"]
+    reply = history[-1]
+    conv = dict(chat_id=cid, mode=contracts.api_mode("direct"), modality="chat", model_a=job["model"],
+                model_b=None, title=chat["title"], eval_id=chat.get("eval_id"),
+                new=not chat.get("eval_id"), attachments=job.get("attachments"),
+                tools=list(reply.get("tools") or []), guide_sent=True,
+                allow_delegate=job["tools"] and not chat.get("parent_id"),
+                delegate_sent=chat.get("delegate_guide"), mcp_guide_hash=chat.get("mcp_guide_hash"),
+                reasoning={"a": "", "b": ""}, lane_errors={"a": [], "b": []},
+                _rate_account=job["account"], _rate_attempt=job["attempt"],
+                _rate_tools=job["tools"], _rate_permission=job["permission"],
+                _rate_workspace=job["workspace"], _rate_restore=job.get("loop"))
+    yield _sse({"type": "notice", "text": f"Лимит Arena · продолжение {job['attempt']}/2"})
+    if job["tools"]:
+        out = yield from _agent_run(client, job["content"], conv)
+    else:
+        conv["mirror_ok"] = False
+        out = yield from _turn_auto(client, job["content"], conv)
+    text = (out or {}).get("a", "")
+    reply["text"] = reply.get("text", "") + (agent.strip_tool_calls(text) if job["tools"] else text)
+    if conv["tools"]:
+        reply["tools"] = conv["tools"]
+    if conv["reasoning"].get("a"):
+        reply["reasoning"] = reply.get("reasoning", "") + conv["reasoning"]["a"]
+    if _tl.error:
+        reply["error"] = _tl.error
+    else:
+        reply.pop("error", None)
+    reply.setdefault("rate_resumes", []).append({"attempt": job["attempt"], "at": time.time()})
+    latest = _load_chat(cid) or {}
+    if _rate_stamp(latest) != job["stamp"]:
+        raise RuntimeError("History changed during continuation")
+    _save_chat(cid, title=latest["title"], messages=history, mode="direct", modality="text",
+               model_a=job["model"], eval_id=None if conv["new"] else conv["eval_id"],
+               mcp_guide_hash=conv.get("mcp_guide_hash"), delegate_guide=conv.get("delegate_sent"))
+    if _current_chat_id == cid:
+        _conversation_history = history
+    done = dict(type="done", chat_id=cid, msg_index=len(history)-1, history_chars=_history_chars(history),
+                text_a=reply["text"], text_b="", dual=False)
+    _rate_commit(conv, done)
+    yield _sse(done)
+
+
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
     # Selection resolution still touches a few module-level Fields, so the
     # short synchronous setup is serialized; the returned SSE generators
     # then run fully in parallel, one thread per chat.
     with _chat_setup_lock:
+        data = request.get_json(silent=True) or {}
+        if data.get("resume_id"):
+            return _rate_claim(data)
+        cid = data.get("chat_id")
+        if isinstance(cid, str) and _validate_chat_id(cid) and _rate_read(cid):
+            return jsonify({"error": "Cancel the pending continuation before sending a new message."}), 409
         return _api_chat_impl()
 
 
@@ -626,6 +799,11 @@ def _api_chat_impl():
     # (parent_id set) cannot delegate further.
     conv["allow_delegate"] = bool(tools_on) and not existing.get("parent_id")
 
+    if ui_mode == "direct" and ui_modality == "text" and not fanout_models and not existing.get("parent_id"):
+        conv.update(_rate_account=_current_account_id(), _rate_attempt=0,
+                    _rate_workspace=str(chat_ws or ""), _rate_permission=_perm_mode(),
+                    _rate_tools=bool(tools_on))
+
     def generate():
         _tl.error = None
         yield _sse({"type": "meta", "dual": dual, "mode": ui_mode, "modality": ui_modality,
@@ -751,7 +929,8 @@ def _api_chat_impl():
                    pending_digest=("" if conv.get("digest_used") else None))
         if (not reply["text"].strip() and not reply["text_b"].strip()
                 and modality in ("chat", "search")
-                and not conv.get("media_saved") and not conv["tools"] and not _tl.error):
+                and not conv.get("media_saved") and not conv["tools"] and not _tl.error
+                and not conv.get("_rate_pending")):
             yield _sse({"type": "notice", "level": "warn",
                         "text": "The model returned an empty reply. In a long conversation this usually "
                                 "means Arena's context limit for this chat was reached — press Compact "
@@ -773,6 +952,7 @@ def _api_chat_impl():
             done_event["arena_message_ids"] = reply["arena_message_ids"]
         if reply.get("checkpoints"):
             done_event["checkpoints"] = reply["checkpoints"]
+        _rate_commit(conv, done_event)
         yield _sse(done_event)
 
     return Response(

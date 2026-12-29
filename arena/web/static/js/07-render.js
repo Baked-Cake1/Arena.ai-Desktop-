@@ -234,11 +234,25 @@
     }
   }
 
+  // Nothing will send the queue after a cancelled wait, so hand the text back.
+  function restoreQueuedMessages(chatId) {
+    const key = chatId ? String(chatId) : null;
+    if (!key || String(state.activeChatId) !== key || !els.prompt) return;
+    const list = getQueuedList(key);
+    if (!list.length) return;
+    els.prompt.value = [...list, els.prompt.value.trim()].filter(Boolean).join('\n\n');
+    queuedMessages.delete(key);
+    saveComposerDraft();
+    renderQueuedBar();
+    updateComposerState();
+    focusComposer();
+  }
+
   function flushQueuedMessage(chatId) {
     const key = chatId ? String(chatId) : null;
     if (!key || String(state.activeChatId) !== key) return;
     const list = getQueuedList(key);
-    if (!list.length || chatIsGenerating(key) || state.starting || state.historyLoading) return;
+    if (!list.length || rateJob(key) || chatIsGenerating(key) || state.starting || state.historyLoading) return;
     const [nextText, ...rest] = list;
     if (rest.length) queuedMessages.set(key, rest); else queuedMessages.delete(key);
     renderQueuedBar();
@@ -1098,6 +1112,38 @@
     return card;
   }
 
+  // Presentation only. Keep the original stream, offsets, copy and history intact.
+  function compactDotLines(text) {
+    if (!text.includes('.') || text.length < 15) return text;
+    const lines = text.split('\n'), out = [];
+    let fence = '', start = -1, count = 0;
+    function flush(end) {
+      if (start < 0) return;
+      if (count >= 8) out.push('', `> Повторяющиеся строки из точек свёрнуты (${count}).`, '');
+      else for (let i = start; i < end; i++) out.push(lines[i]);
+      start = -1;
+      count = 0;
+    }
+    lines.forEach((line, index) => {
+      const trimmed = line.trim();
+      const marker = trimmed.match(/^(`{3,}|~{3,})/)?.[0];
+      if (fence || marker) {
+        flush(index);
+        if (!fence) fence = marker;
+        else if (marker && marker[0] === fence[0] && marker.length >= fence.length && marker === trimmed) fence = '';
+        out.push(line);
+      } else if (trimmed === '.' || (start >= 0 && !trimmed)) {
+        if (start < 0) start = index;
+        if (trimmed) count++;
+      } else {
+        flush(index);
+        out.push(line);
+      }
+    });
+    flush(lines.length);
+    return out.join('\n');
+  }
+
   function visibleLaneText(lane) {
     // With folder tools, the model's raw reply contains <tool> call blocks.
     // Those are rendered as tool cards; the answer text must not show the
@@ -1121,12 +1167,15 @@
     if (lane.streaming) return null;
     if (!lane.done && !lane.error) return null;
     const bits = [];
+    const visibleLength = visibleLaneText(lane).trim().length;
+    const empty = !visibleLength && !lane.media?.length && !lane.activities?.length;
     if (lane.stopped) bits.push("Stopped");
     else if (lane.error) bits.push("Completed with errors");
-    else bits.push(lane.demo ? "Demo response" : "Response received");
-    const visibleLength = visibleLaneText(lane).trim().length;
+    else if (lane.demo) bits.push("Demo response");
+    else bits.push(empty ? "No answer text" : "Response received");
     if (visibleLength) bits.push(`${visibleLength.toLocaleString('en-US')} chars`);
-    return el('div', { class: 'answer-footnote' }, el('span', { class: 'status-dot is-online' }), el('span', { text: bits.join(' · ') }));
+    const dot = empty && !lane.demo ? 'status-dot' : 'status-dot is-online';
+    return el('div', { class: 'answer-footnote' }, el('span', { class: dot }), el('span', { text: bits.join(' · ') }));
   }
 
   const _laneTypewriters = new WeakMap();
@@ -1224,7 +1273,7 @@
         setTimeout(() => { lane.typewriterUntil = 0; scheduleChatRender(); }, remaining);
       }
     } else {
-      if (visibleText) markdown.appendChild(renderMarkdown(visibleText));
+      if (visibleText) markdown.appendChild(renderMarkdown(compactDotLines(visibleText)));
       if (lane.streaming && lane._runs) fadeTail(markdown, lane._runs);
     }
     if (lane.streaming && visibleText && !showTypewriter) markdown.appendChild(el('span', { class: 'stream-cursor', 'aria-hidden': 'true' }));
@@ -1247,7 +1296,7 @@
         if (at > cursor) {
           flush();
           const piece = rawText.slice(cursor, at);
-          if (piece.trim()) card.appendChild(el('div', { class: 'term-say' }, el('span', { class: 'term-say-dot', 'aria-hidden': 'true', text: '●' }), el('div', { class: 'markdown' }, renderMarkdown(piece.trim()))));
+          if (piece.trim()) card.appendChild(el('div', { class: 'term-say' }, el('span', { class: 'term-say-dot', 'aria-hidden': 'true', text: '●' }), el('div', { class: 'markdown' }, renderMarkdown(compactDotLines(piece.trim())))));
           cursor = at;
         }
         group.push(a);
@@ -1256,7 +1305,7 @@
       const rest = rawText.slice(cursor);
       markdown.textContent = '';
       if (showTypewriter) markdown.appendChild(createThinkingTypewriter());
-      else if (rest.trim()) markdown.appendChild(renderMarkdown(rest.trim()));
+      else if (rest.trim()) markdown.appendChild(renderMarkdown(compactDotLines(rest.trim())));
       if (lane.streaming && rest.trim() && !showTypewriter) markdown.appendChild(el('span', { class: 'stream-cursor', 'aria-hidden': 'true' }));
       const running = renderRunningLine(lane);
       if (running) card.appendChild(running);

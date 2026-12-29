@@ -75,6 +75,100 @@
     if (behind) _pacerTimer = setTimeout(pacerTick, 33);
   }
 
+  const rateJobs = new Map();
+  let rateBusy = false, rateLoaded = '', rateRefresh = 0;
+  function rateJob(id) {
+    const job = rateJobs.get(String(id));
+    return job && job.account === state.currentAccountId ? job : null;
+  }
+  function rateLeft(job) {
+    const until = Math.max(...[...rateJobs.values()].filter(j => j.account === job.account).map(j => j.due));
+    return Math.max(0, Math.ceil(until - Date.now() / 1000));
+  }
+  function rateLabel(job) {
+    const n = rateLeft(job);
+    const clock = `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+    return `Лимит Arena · ${n ? `продолжение через ${clock}` : job.paused ? 'ожидание подтверждения' : 'готово к продолжению'} · ${job.attempt}/2`;
+  }
+  async function cancelRate(job) {
+    if (job.claiming) return;
+    job.paused = true;
+    try {
+      await API.request('/api/rate-resume', { method: 'POST', body: { cid: job.cid, id: job.id } });
+      if (rateJobs.get(job.cid) === job) rateJobs.delete(job.cid);
+      renderSessionStrip();
+    } catch (e) { toast(errorMessage(e), 'error'); rateLoaded = ''; }
+  }
+  function rateControls(strip, job) {
+    const cancel = el('button', { type: 'button', text: 'Отменить' });
+    const resume = el('button', { type: 'button', text: 'Продолжить' });
+    resume.disabled = rateLeft(job) > 0 || job.claiming;
+    resume.title = 'Станет доступна после отсчёта. Новые сообщения пока встают в очередь.';
+    cancel.disabled = !!job.claiming;
+    cancel.onclick = () => void cancelRate(job).then(() => { if (!rateJob(job.cid)) restoreQueuedMessages(job.cid); });
+    resume.onclick = () => { job.paused = false; void rateTick(); };
+    strip.append(el('div', { class: 'rate-actions' }, resume, cancel));
+  }
+  async function rateTick() {
+    if (rateBusy || state.demo || !state.authenticated || !state.currentAccountId || state.serverError) return;
+    rateBusy = true;
+    try {
+      const account = state.currentAccountId;
+      if (rateLoaded !== account || Date.now() > rateRefresh) {
+        rateRefresh = Date.now() + 30000;
+        const { jobs } = await API.request('/api/rate-resume');
+        if (account !== state.currentAccountId) return;
+        for (const [cid, j] of rateJobs) {
+          if (j.account === account && !jobs.some(x => x.id === j.id) && !chatIsGenerating(cid)) rateJobs.delete(cid);
+        }
+        for (const j of jobs) if (rateJobs.get(j.cid)?.id !== j.id) rateJobs.set(j.cid, j);
+        rateLoaded = account;
+        if (state.view === 'chat') renderSessionStrip();
+      }
+      if (state.historyLoading) return;
+      const active = String(state.activeChatId || '');
+      if (rateJob(active) && state.view === 'chat') renderSessionStrip();
+      if (state.starting || state.stopping || anyGenerationRunning() || state.remoteBusy
+          || state.appSettings?.auto_continue === false) return;
+      // Never open a different chat or mutate the composer to service the queue.
+      // Background replies require a live transcript. After restart, wait until
+      // the user has opened that chat and its workspace has been restored.
+      const transcript = j => j.cid === active ? state.messages : state.chatTurns?.[j.cid];
+      const job = [...rateJobs.values()].filter(j => j.account === account && !j.paused && !rateLeft(j)
+        && !(j.cid === active && state.historyError) && transcript(j)?.at(-1)?.lanes?.a
+        && (transcript(j).at(-1).mode || (j.cid === active && state.mode)) === 'direct')
+        .sort((a, b) => a.due - b.due)[0];
+      if (!job) return;
+      const turn = transcript(job).at(-1);
+      const controller = new AbortController();
+      const generation = { turn, controller, chatId: job.cid, hadError: false, done: false,
+        finished: false, abortTimer: null, stopRequested: false };
+      job.claiming = true;
+      rateJobs.delete(job.cid);
+      turn.lanes.a.streaming = true;
+      turn.lanes.a.done = false;
+      turn.lanes.a.requestedModel = getModel(job.model)?.name || job.model;
+      state.generations.set(job.cid, generation);
+      syncGenerationState();
+      if (job.cid === active && state.view === 'chat') renderMessages();
+      updateComposerState();
+      try {
+        await API.streamChat({ chat_id: job.cid, resume_id: job.id }, e => handleStreamEvent(e, generation), controller.signal);
+      } catch (e) {
+        if (!generation.done && !generation.stopRequested) {
+          job.paused = true;
+          job.claiming = false;
+          rateJobs.set(job.cid, job);
+          rateLoaded = '';
+          markGenerationError(generation, errorMessage(e));
+          toast(errorMessage(e), 'error');
+        }
+      } finally { finishGeneration(generation, { aborted: controller.signal.aborted }); }
+    } catch (e) { rateLoaded = state.currentAccountId; console.warn('Rate queue unavailable', e); }
+    finally { rateBusy = false; }
+  }
+  window.setInterval(() => void rateTick(), 1000);
+
   function handleStreamEvent(event, generation) {
     if (!event || typeof event !== 'object') return;
     const type = String(event.type || '').toLowerCase();
@@ -113,10 +207,11 @@
       // The existing backend emits names as {a, b}, not a models array.
       if (event.names?.a && !metaModels.a) metaModels.a = { id: 'a', name: String(event.names.a), org: '', color: '', capabilities: [] };
       if (event.names?.b && !metaModels.b) metaModels.b = { id: 'b', name: String(event.names.b), org: '', color: '', capabilities: [] };
-      const activeModel = event.model_id ? normalizeModel(event.model_id) : null;
+      const activeModel = normalizeMetaModel(event.model_id);
       const modelA = metaModels.a || activeModel;
       if (modelA) {
         const lane = turnLane(turn, 'a');
+        lane.reportedModel = modelA.name || modelA.id;
         lane.modelId = modelA.id;
         lane.modelName = modelA.name;
         lane.modelOrg = modelA.org;
@@ -124,6 +219,7 @@
       }
       if (metaModels.b) {
         const lane = turnLane(turn, 'b');
+        lane.reportedModel = metaModels.b.name || metaModels.b.id;
         lane.modelId = metaModels.b.id;
         lane.modelName = metaModels.b.name;
         lane.modelOrg = metaModels.b.org;
@@ -161,6 +257,12 @@
         lane.text += delta;
         if (lane.streaming) paceLane(lane, delta.length);
         clearRetryNote(lane);
+      }
+      if (event.model_id) {
+        const reported = typeof event.model_id === 'string'
+          ? getModel(event.model_id)?.name || event.model_id
+          : normalizeModel(event.model_id)?.name;
+        if (reported) lane.reportedModel = reported;
       }
       if (event.model_id && !lane.modelId) {
         const model = normalizeModel(event.model_id);
@@ -314,6 +416,7 @@
     if (type === 'todos') {
       const tchat = String(event.chat_id || generation.chatId || '');
       if (tchat && Array.isArray(event.items)) {
+        (state.checklistTimes ??= Object.create(null))[tchat] = new Date().toLocaleTimeString();
         state.chatTodos[tchat] = event.items.map((it) => ({
           text: textValue(it?.text),
           status: it?.status === 'done' ? 'done' : (it?.status === 'doing' ? 'doing' : 'pending')
@@ -561,6 +664,11 @@
     }
     if (type === 'done') {
       generation.done = true;
+      if (event.rate_resume) {
+        generation.ratePending = true; // a scheduled pause is not a failed turn
+        rateJobs.set(event.rate_resume.cid, event.rate_resume);
+        if (generation.stopRequested) void cancelRate(event.rate_resume);
+      }
       if (typeof event.history_chars === 'number' && String(event.chat_id) === String(state.activeChatId)) {
         state.historyChars = event.history_chars;
       }
@@ -613,11 +721,13 @@
     }
     laneA.streaming = true;
     laneA.typewriterUntil = Date.now() + 1800;
+    laneA.requestedModel = allowsManualModels() ? laneA.modelName : 'Auto';
     lanes.a = laneA;
     if (mode === 'battle' || twoModels(mode)) {
       const laneB = emptyLane('b', currentModelB());
       laneB.streaming = true;
       laneB.typewriterUntil = Date.now() + 1800;
+      laneB.requestedModel = allowsManualModels() ? laneB.modelName : 'Auto';
       lanes.b = laneB;
     }
     return {
@@ -708,7 +818,7 @@
       [6, 15, 35, 70].forEach((secs) => setTimeout(() => { void loadChats({ silent: true }); }, secs * 1000));
     }
     const isOpenChat = genChatId && String(state.activeChatId) === genChatId;
-    if (genChatId && !isOpenChat && !generation.hadError && !wasStopped && generation.done) {
+    if (genChatId && !isOpenChat && !generation.ratePending && !generation.hadError && !wasStopped && generation.done) {
       // Finished in the background: the sidebar shows a check until opened.
       state.unreadDone.add(genChatId);
       saveUnreadDone();
@@ -716,10 +826,14 @@
       toast(`“${truncate(finishedChat?.title || 'Chat', 40)}” is done.`, 'success', 'Generation finished');
     }
     syncGenerationState();
-    maybePlayDoneSound(generation, { wasStopped });
-    if (!wasStopped && !generation.hadError && generation.done) flushQueuedMessage(genChatId);
+    if (!generation.ratePending) {
+      maybePlayDoneSound(generation, { wasStopped });
+      if (!wasStopped && !generation.hadError && generation.done) flushQueuedMessage(genChatId);
+    }
     if (isOpenChat && state.view === 'chat') renderMessages();
-    announce(generation.hadError ? "Generation completed with an error." : wasStopped ? "Generation stopped." : "Generation completed.");
+    announce(wasStopped ? "Generation stopped." : generation.ratePending
+      ? "Лимит Arena. Продолжение поставлено в очередь."
+      : generation.hadError ? "Generation completed with an error." : "Generation completed.");
     window.setTimeout(() => {
       if (!state.serverError) {
         void loadChats({ silent: true });
@@ -1009,6 +1123,19 @@
   }
 
   async function sendMessage() {
+    if (rateJob(state.activeChatId)) {
+      const waitingText = els.prompt?.value.trim() || '';
+      // Slash commands run locally, so the rate limit does not hold them back.
+      if (!waitingText.startsWith('/')) {
+        if (!waitingText) { focusComposer(); return; }
+        const count = enqueueMessage(state.activeChatId, waitingText);
+        els.prompt.value = '';
+        saveComposerDraft();
+        updateComposerState();
+        toast(`В очереди (#${count}) — отправится после продолжения ответа.`, 'info', 'Ожидание лимита');
+        return;
+      }
+    }
     if (state.starting) return;
     if (chatIsGenerating(state.activeChatId)) {
       const queuedText = els.prompt?.value.trim() || '';
