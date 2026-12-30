@@ -38,6 +38,32 @@ jobs:
           ARENA_CONFIG_DIR: ${{ runner.temp }}/arena-config
           ARENA_PROJECTS_DIR: ${{ runner.temp }}/arena-projects
 
+  # On its own, not in the matrix above and not in the required check below: GitHub can be slow to hand out an
+  # Apple-chip machine, and that shouldn't hold up or cancel the others.
+  test-mac:
+    name: Unit testing (M-series Mac, py3.11)
+    runs-on: macos-15 # Apple chip; the Intel one is called macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: This really is an Apple chip
+        run: python -c "import platform; assert platform.machine() == 'arm64', platform.machine()" # tests/mac skips itself on Intel
+
+      - name: Install dependencies (pinned, hash-verified)
+        run: pip install --require-hashes -r requirements-dev.lock
+
+      - name: Run tests
+        run: python -m pytest tests/ -q -rs --timeout=120 --timeout-method=thread
+        env:
+          ARENA_CONFIG_DIR: ${{ runner.temp }}/arena-config
+          ARENA_PROJECTS_DIR: ${{ runner.temp }}/arena-projects
+
   js-bundle:
     name: Unit testing (JS bundle)
     runs-on: ubuntu-latest

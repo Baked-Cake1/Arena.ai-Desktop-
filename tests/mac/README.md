@@ -3,7 +3,7 @@
 Tests for the M-series Mac port ([`mac/`](../../mac/)).
 
 - Name files `test_mac_*.py`. pytest needs file names that aren't already used in `tests/`.
-- CI runs all of `tests/` on Windows and Linux, so a test that needs a real Mac must skip elsewhere:
+- CI runs all of `tests/` on Windows, Linux and an M-series Mac, so a test that needs a real Mac must skip elsewhere:
 
   ```python
   import platform, sys
