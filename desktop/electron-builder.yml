@@ -44,6 +44,7 @@ deb:
 mac:
   icon: electron/icon.png
   category: public.app-category.developer-tools
-  identity: null
+  identity: "-" # signed without an Apple account. With no signature at all, Apple-chip Macs call the app damaged
+  hardenedRuntime: false # only works with a real Apple certificate
   target: [dmg]
 dmg: { artifactName: "Arena-Desktop-mac-${arch}.dmg" }

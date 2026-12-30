@@ -75,6 +75,8 @@ a = Analysis(
         'arena.components',
         'arena.agent',
         'arena.workspace',
+        'mac',
+        'mac.native',
         'arena.engine',
         'arena.tools',
         'arena.tools.base',

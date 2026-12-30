@@ -638,6 +638,9 @@ def engine_main():
     logging.basicConfig(filename=str(CONFIG_DIR / "desktop.log"), level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
+    if sys.platform == "darwin":
+        from mac import native
+        native.find_tools()
     port = int(os.environ.get("ARENA_PORT") or 0) or find_free_port()
     threading.Thread(target=start_flask, args=(port,), daemon=True).start()
     parent = os.environ.get("ARENA_PARENT_PID", "")
@@ -653,6 +656,10 @@ def engine_main():
                                    hidden=True, background_color="#191917", js_api=ENGINE.bridge())
     ENGINE.attach(window)
     ENGINE.dock = None
+    if sys.platform == "darwin":
+        from mac import native
+        native.prepare_engine()
+        window.events.shown += lambda *a: native.tuck_away(window)
     base = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
     ico, storage = base / "assets" / "arena-cli.ico", CONFIG_DIR / "webview"
     storage.mkdir(parents=True, exist_ok=True)

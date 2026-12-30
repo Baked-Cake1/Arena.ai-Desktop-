@@ -340,9 +340,11 @@ ipcMain.handle("machine", (e) => {
   askCard();
   const now = os.cpus().reduce((n, c) => ({ idle: n.idle + c.times.idle, all: n.all + Object.values(c.times).reduce((a, b) => a + b) }), { idle: 0, all: 0 }),
     cpu = ticks && now.all > ticks.all ? 100 - (100 * (now.idle - ticks.idle)) / (now.all - ticks.all) : 0,
-    all = os.totalmem() / 2 ** 30;
+    all = os.totalmem() / 2 ** 30,
+    m = mac && process.getSystemMemoryInfo(), // a Mac fills spare memory with files it can drop at once, so that counts as free
+    free = m ? (m.free + (m.fileBacked || 0) + (m.purgeable || 0)) / 2 ** 20 : os.freemem() / 2 ** 30;
   ticks = now;
-  return { cpu, threads: os.cpus().length, got: all - os.freemem() / 2 ** 30, all, card };
+  return { cpu, threads: os.cpus().length, got: all - free, all, card };
 });
 ipcMain.handle("pick-folder", async (e) => {
   if (!mine(e)) return null;
