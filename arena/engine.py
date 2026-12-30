@@ -256,6 +256,9 @@ class BrowserEngine:
                 w.move(*spot)
             except Exception:
                 spot = None
+        if self._on_mac():
+            from mac import native
+            native.bring_out(w)
         w.show()
         self.visible = True
         if spot:
@@ -274,6 +277,9 @@ class BrowserEngine:
             # the checkbox window on top until the check is over (hide()
             # clears it again).
             self._pin(True)
+
+    def _on_mac(self) -> bool:
+        return sys.platform == "darwin" and getattr(self.window, "native", None) is not None
 
     def _pin(self, on: bool):
         """Keep the arena.ai window above the others, or stop doing so.
@@ -307,6 +313,9 @@ class BrowserEngine:
         dock = getattr(self, "dock", None)
         if dock is not None and dock.visible:
             dock.hide()
+        elif self._on_mac():
+            from mac import native
+            native.tuck_away(self.window)
         elif self.window:
             self.window.hide()
 
@@ -416,6 +425,12 @@ class BrowserEngine:
                 core.Navigate(contracts.ORIGIN)
 
             form.Invoke(Func[Type](swap))
+            return True
+        if self._on_mac():
+            from mac import native
+            if not native.swap_cookies(contracts.ORIGIN, contracts.AUTH_COOKIE_PREFIX, pairs):
+                return False
+            self.window.load_url(contracts.ORIGIN)
             return True
         # Elsewhere there is only "delete everything". With the old ones gone, the page may set new ones.
         self.window.clear_cookies()

@@ -380,6 +380,9 @@ def api_local_models_pick_gguf():
             chosen = (r.stdout or "").strip()
         except Exception:
             chosen = ""
+    elif sys.platform == "darwin":
+        from mac import native
+        chosen = native.pick_file("Choose a .gguf AI model file", ".gguf")
     else:
         for cmd in (
             ["zenity", "--file-selection", "--title=Select a .gguf AI model file", "--file-filter=GGUF models | *.gguf"],
@@ -728,6 +731,9 @@ def api_skills_pick():
             chosen = (r.stdout or "").strip()
         except Exception:
             chosen = ""
+    elif sys.platform == "darwin":
+        from mac import native
+        chosen = native.pick_file("Choose a SKILL.md file", ".md")
     else:
         for cmd in (
             ["zenity", "--file-selection", "--title=Select SKILL.md", "--file-filter=Markdown | *.md"],
