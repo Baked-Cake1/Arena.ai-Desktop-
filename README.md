@@ -236,9 +236,12 @@ A claim with no update for 7 days is released so someone else can pick it up. Us
 ### Linux contributors
 - **[@HoseinLavaei](https://github.com/HoseinLavaei)** contributed the Linux source launcher (`START_ARENA_DESKTOP.sh` with CLI argument passthrough), POSIX path and private file permission fixes, settings persistence, and the OpenAI endpoint fix (#27, #28, #29, #31). Looking to help with the Linux port? Check open Linux issues or open one for packaging, Secret Service encryption, or Wayland/GTK testing.
 
+### Mac contributors
+- **[@JxCxGit](https://github.com/JxCxGit)** contributed the native M-series Mac port (#42): full-speed chats in the background, finding Homebrew and Node tools, account switching, Mac file dialogs and the Apple-chip build.
+
 ## Credits & license
 
-Built by [PlayzAe](https://github.com/PlayzAe) and contributors. Major contributions from [Maxusimlive](https://github.com/Maxusimlive) on the desktop UI, chat system, workspace features and native Arena Agent integration, and from [HoseinLavaei](https://github.com/HoseinLavaei) on Linux support and launcher/path/settings fixes. Thanks to the anonymous Linux researcher whose independent security audit shaped several of the v1.2.0-beta security fixes.
+Built by [PlayzAe](https://github.com/PlayzAe) and contributors. Major contributions from [Maxusimlive](https://github.com/Maxusimlive) on the desktop UI, chat system, workspace features and native Arena Agent integration, and from [HoseinLavaei](https://github.com/HoseinLavaei) on Linux support and launcher/path/settings fixes, and from [JxCxGit](https://github.com/JxCxGit) on the M-series Mac port. Thanks to the anonymous Linux researcher whose independent security audit shaped several of the v1.2.0-beta security fixes.
 
 The 2.0 screens include components from [Kokonut UI](https://kokonutui.com), [Motion-Primitives](https://motion-primitives.com) and [Fancy](https://www.fancycomponents.dev) (MIT), and logos from [Lobe Icons](https://github.com/lobehub/lobe-icons) and [Simple Icons](https://simpleicons.org). Company names and logos belong to their owners.
 
