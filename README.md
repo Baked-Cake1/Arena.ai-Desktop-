@@ -15,13 +15,12 @@
   <img src="https://img.shields.io/badge/version-2.1.0-brightgreen?style=flat-square" alt="Version 2.1.0" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS_(beta)-blue?style=flat-square" alt="Windows, Linux and macOS (beta)" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT license" /></a>
-  [![M8ven Score](https://m8ven.ai/badge/mcp/playzae-pc-bridge-hfjppy?v=2a19f0bd57ae352e622fb656df98fe09)](https://m8ven.ai/mcp/playzae-pc-bridge-hfjppy?s=readme)
 </div>
 
 <p align="center">
   <img src="https://img.shields.io/static/v1?label=Discord&message=%40playzae&color=5865F2&style=flat-square&logo=discord&logoColor=white" alt="Discord: @playzae" /><br />
   <b>Want to reach me, suggest something or help out? My DMs are open on Discord: <code>@playzae</code></b><br />
-  Bugs and ideas can also go in <a href="https://github.com/PlayzAe/arena.ai-desktop/issues">Issues</a>.
+  Bugs and ideas can also go in <a href="https://github.com/PlayzAe/arena.ai-desktop/issues">Issues</a>. 
 </p>
 
 <p align="center">
@@ -53,6 +52,8 @@ Everything you see is new. The old window is gone, and the app now runs on Elect
 - [What's next](#whats-next)
 - [Contributing](#contributing)
 - [Version 1.9 and older](#version-19-and-older)
+
+- [![M8ven Score](https://m8ven.ai/badge/mcp/playzae-pc-bridge-hfjppy?v=2a19f0bd57ae352e622fb656df98fe09)](https://m8ven.ai/mcp/playzae-pc-bridge-hfjppy?s=readme)
 
 ## Download
 
