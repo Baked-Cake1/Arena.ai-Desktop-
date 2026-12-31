@@ -53,8 +53,6 @@ Everything you see is new. The old window is gone, and the app now runs on Elect
 - [Contributing](#contributing)
 - [Version 1.9 and older](#version-19-and-older)
 
-- [![M8ven Score](https://m8ven.ai/badge/mcp/playzae-pc-bridge-hfjppy?v=2a19f0bd57ae352e622fb656df98fe09)](https://m8ven.ai/mcp/playzae-pc-bridge-hfjppy?s=readme)
-
 ## Download
 
 Everything is on the [releases page](https://github.com/PlayzAe/arena.ai-desktop/releases/latest).
