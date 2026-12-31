@@ -611,3 +611,5 @@ The typewriter animation ("asking Terry", "beam searching", etc.) now reliably s
 > Report issues on the [issues page](https://github.com/PlayzAe/arena.ai-desktop/issues).
 
 [![Star History Chart](https://app.repohistory.com/api/svg?repo=PlayzAe/arena.ai-desktop&type=Date&background=0D1117&color=f8d862)](https://app.repohistory.com/star-history)
+
+[![M8ven Score](https://m8ven.ai/badge/mcp/playzae-pc-bridge-hfjppy?v=2a19f0bd57ae352e622fb656df98fe09)](https://m8ven.ai/mcp/playzae-pc-bridge-hfjppy?s=readme)
