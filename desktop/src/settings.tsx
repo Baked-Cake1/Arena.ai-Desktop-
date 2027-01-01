@@ -61,17 +61,20 @@ export function SettingsNav() {
       <nav aria-label="Settings" className="flex h-full flex-col items-center gap-0.5 overflow-y-auto pb-2 [scrollbar-width:none]">
         <IconButton icon="back" label="Back to the app" className="size-9" onClick={() => go({ name: "home" })} />
         <span className="my-1.5 h-px w-6 shrink-0 bg-line" />
-        {PAGES.map(([id, n, i]) => (
-          <button
-            key={id}
-            {...at(id)}
-            title={n}
-            aria-label={n}
-            className={cn("grid size-9 shrink-0 cursor-pointer place-items-center rounded-md transition-colors", tone(id))}
-          >
-            <Icon name={i} />
-          </button>
-        ))}
+        {PAGES.map(([id, n, i]) => {
+          const badge = id === "components" && s.cloudflaredUpdate?.update_available;
+          return (
+            <button
+              key={id}
+              {...at(id)}
+              title={badge ? `${n}: cloudflared update available` : n}
+              aria-label={badge ? `${n}: cloudflared update available` : n}
+              className={cn("grid size-9 shrink-0 cursor-pointer place-items-center rounded-md transition-colors", tone(id))}
+            >
+              <Icon name={badge ? "warn" : i} className={badge ? "text-ochre" : undefined} />
+            </button>
+          );
+        })}
       </nav>
     );
   return (
@@ -94,19 +97,24 @@ export function SettingsNav() {
             l.length > 0 && (
               <div key={g} className="mb-3">
                 <div className="px-2.5 pb-1 text-[11px] font-medium leading-5 text-mute">{g}</div>
-                {l.map(([id, n, i]) => (
-                  <button
-                    key={id}
-                    {...at(id)}
-                    className={cn(
-                      "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left font-medium transition-colors duration-[120ms]",
-                      tone(id),
-                    )}
-                  >
-                    <Icon name={i} />
-                    {n}
-                  </button>
-                ))}
+                {l.map(([id, n, i]) => {
+                  const badge = id === "components" && s.cloudflaredUpdate?.update_available;
+                  return (
+                    <button
+                      key={id}
+                      {...at(id)}
+                      aria-label={badge ? `${n}: cloudflared update available` : n}
+                      className={cn(
+                        "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left font-medium transition-colors duration-[120ms]",
+                        tone(id),
+                      )}
+                    >
+                      <Icon name={badge ? "warn" : i} className={badge ? "text-ochre" : undefined} />
+                      {n}
+                      {badge && <span className="ml-auto size-1.5 rounded-full bg-ochre" aria-hidden="true" />}
+                    </button>
+                  );
+                })}
               </div>
             )
           );
@@ -1210,13 +1218,18 @@ function Components() {
         ["uv", "Installed", "Starts Python connectors quickly"],
         ["Docker", "Installed", "Runs connectors in a container"],
         ["Git", "2.52.0", "History, changes and rewind"],
-        ["Cloudflared", "", "Needed only for the gateway"],
+        ["Cloudflared", "2026.10.7", "Needed only for the gateway · update available"],
       ].map(([n, v, d]) => (
         <Row key={n} title={n} desc={d}>
           {v || st[n] === 2 ? (
             <span className="flex items-center gap-2 text-[12px] text-mute">
               <Icon name="check" size={14} />
               {v || "Installed"}
+              {n === "Cloudflared" && (
+                <span title="cloudflared 2026.12.2 is available">
+                  <Icon name="warn" size={14} className="text-ochre" />
+                </span>
+              )}
             </span>
           ) : (
             <Button size="sm" disabled={st[n] === 1} onClick={() => get(n)}>

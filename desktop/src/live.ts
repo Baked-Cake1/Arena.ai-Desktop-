@@ -472,6 +472,27 @@ function make(now: any) {
     credits();
   }
 
+  /* Once per launch (the server caches the answer for 24h and stays silent
+     offline or when update checks are off): if a newer cloudflared exists,
+     keep a persistent alert (state + Settings badge) and toast once per
+     version — stamp it seen so it doesn't nag again next launch. */
+  const cloudflaredCheck = async () => {
+    try {
+      const info: any = await get("/api/cloudflared-update-check");
+      if (!info || info.enabled === false) return;
+      if (!info.update_available) return;
+      set({ cloudflaredUpdate: info });
+      if (!info.update) return; // already seen this version: badge only, no toast
+      toast(`A newer cloudflared is available (${info.latest}).`, "Review", () => {
+        set({ highlightComponent: "cloudflared" });
+        A().go({ name: "settings", page: "components" });
+      });
+      post("/api/settings", { cloudflared_update_seen: info.latest }).catch(() => {});
+    } catch {
+      /* offline or backend hiccup: never interrupt startup */
+    }
+  };
+
   return {
     start() {
       const go = (f: any) => f().catch(() => {});
@@ -489,6 +510,7 @@ function make(now: any) {
         (window as any).desktop?.folder?.((p: string) => (addFolder(p), set({ route: { name: "home" } })));
       });
       (go(status), go(models), go(keys), go(place), go(plugins), go(skills), credits());
+      setTimeout(() => cloudflaredCheck().catch(() => {}), 3000);
       const t = setInterval(() => !document.hidden && go(status), 5000);
       return () => clearInterval(t);
     },

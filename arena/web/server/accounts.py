@@ -548,6 +548,7 @@ _SETTINGS_ALLOWLIST = frozenset({
     "notify_sound", "notify_volume", "notify_sound_style", "notify_finished", "notify_permissions",
     "notify_rate_limit", "notify_automations", "update_check", "setup_done",
     "tray_enabled", "gateway_enabled", "gateway_auto", "gateway_servers", "gateway_workspace",
+    "cloudflared_update_seen", "cloudflared_checked_at", "cloudflared_latest",
     "beta_updates", "elo_enabled", "auto_continue", "pacing", "pacing_preset", "cheap_subagents",
     "arena_connectors_off", "auto_compact_at", "show_starters", "starter_pack",
     "custom_starters", "side_panel_sections",
@@ -642,6 +643,12 @@ def api_gateway_start():
     if status["state"] == "needs_cloudflared":
         return jsonify({"error": "cloudflared is not installed", "code": "cloudflared_missing",
                         "session": status}), 409
+    if status["state"] == "starting":
+        # The tunnel usually comes up within the wait above, but a fresh
+        # trycloudflare address can take minutes to appear in public DNS.
+        # Keep it connecting in the background (the page polls /api/gateway)
+        # instead of killing it and issuing a new address.
+        return jsonify({"ok": True, "pending": True, "session": status})
     if status["state"] != "on":
         return jsonify({"error": status.get("error") or "The gateway failed to start.",
                         "code": "gateway_failed", "session": status}), 502
@@ -667,7 +674,76 @@ def api_components_install():
     if data.get("repair") and str(data.get("id")) == "node":
         result = components.repair_node()
         return jsonify(result), (200 if result.get("ok") else 400)
-    result = components.start_install(str(data.get("id") or ""), method)
+    result = components.start_install(str(data.get("id") or ""), method,
+                                      managed=bool(data.get("managed")))
+    return jsonify(result), (200 if result.get("ok") else 400)
+
+
+@app.route("/api/cloudflared-update-check")
+def api_cloudflared_update_check():
+    """Is a newer cloudflared out? (Cached 24h; silent when offline or when
+    the user turned update checks off.) `update` is the nag-once answer:
+    available and not the version already stamped as seen."""
+    cfg = load_config()
+    seen = cfg.get("cloudflared_update_seen")
+    if cfg.get("update_check") is False:
+        return jsonify({"enabled": False, "installed": False, "managed": False,
+                        "current": None, "latest": None, "update_available": False,
+                        "can_update": False, "update": False, "seen": seen,
+                        "checked_at": None, "error": None})
+    force = request.args.get("force") == "1"
+    checked_at = cfg.get("cloudflared_checked_at") or 0
+    stored_latest = cfg.get("cloudflared_latest") or None
+    if not force and stored_latest and checked_at and time.time() - checked_at < 24 * 3600:
+        # Checked within the last day (the stamp survives restarts, unlike
+        # the in-memory cache): answer from it without touching the network.
+        entry = next((c for c in components.detect() if c.get("id") == "cloudflared"), {})
+        info = {"installed": bool(entry.get("installed")), "managed": bool(entry.get("managed")),
+                "current": entry.get("version"), "latest": stored_latest,
+                "update_available": bool(entry.get("installed")
+                                         and components._cf_is_newer(stored_latest,
+                                                                     entry.get("version"))),
+                "can_update": bool(entry.get("can_update")), "checked_at": checked_at,
+                "error": None, "asset": components._cf_asset_name(), "size": None}
+    else:
+        info = components.check_cloudflared_update(force=force)
+        if info.get("latest"):
+            fresh = load_config()
+            fresh["cloudflared_checked_at"] = time.time()
+            fresh["cloudflared_latest"] = info["latest"]
+            save_config(fresh)
+    info["update"] = bool(info.get("update_available") and info.get("latest")
+                          and info["latest"] != seen)
+    info["seen"] = seen
+    info["enabled"] = True
+    return jsonify(info)
+
+
+@app.route("/api/components/cloudflared/update", methods=["POST"])
+def api_components_cloudflared_update():
+    """Update the managed cloudflared copy. A live tunnel is stopped right
+    before the file swap and restarted after (never exposing its address);
+    a failed download leaves the running tunnel alone."""
+    gw = _gateway()
+    status = gw.status()
+    was_on = status.get("state") in ("on", "starting")
+    servers = list(status.get("servers") or [])
+
+    def _stop():
+        try:
+            gw.stop("cloudflared updating")
+        except Exception:
+            pass
+
+    def _restart():
+        if was_on and servers:
+            try:
+                gw.start(servers, wait_seconds=45)
+            except Exception:
+                pass
+
+    result = components.start_update_cloudflared(
+        _stop if was_on else None, _restart if was_on else None)
     return jsonify(result), (200 if result.get("ok") else 400)
 
 

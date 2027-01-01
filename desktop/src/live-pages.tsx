@@ -459,7 +459,15 @@ export function RealGateway() {
     sessionRef = useRef<HTMLDivElement>(null);
   const st = d?.session || {},
     on = st.state === "on",
+    starting = st.state === "starting",
     enabled = !!d?.enabled;
+  /* A tunnel can keep connecting in the background while its address
+     propagates through DNS: keep this page fresh until it settles. */
+  useEffect(() => {
+    if (!starting) return;
+    const t = setInterval(load, 2500);
+    return () => clearInterval(t);
+  }, [starting]);
   /* Keep the composer's gateway strip in step with this page. */
   useEffect(() => {
     if (d) appSet({ gateway: { active: on, state: st.state || "off", servers: (st.servers || []).length } });
@@ -526,17 +534,24 @@ export function RealGateway() {
         </div>
         <div ref={sessionRef} id="gateway-session" className={cn(lit === "session" && "-mx-2 rounded-[10px] px-2 gateway-highlight")}>
           <Line
-            title={on ? "Connected" : busy ? "Opening a private address" : "No session"}
+            title={on ? "Connected" : starting || busy ? "Connecting" : "No session"}
             desc={
               on
                 ? "Arena Agent is handed the temporary address and pairing code privately — they never appear in your chat. It ends by itself when it isn't used."
-                : "Nothing on this PC can be reached from outside."
+                : starting
+                  ? st.detail && st.detail !== st.error
+                    ? `Waiting for Cloudflare to publish the address. ${st.detail}`
+                    : "Waiting for Cloudflare to publish the temporary address — this can take a minute on some networks."
+                  : "Nothing on this PC can be reached from outside."
             }
           >
-            <Button size="sm" kind={on ? "danger" : "outline"} disabled={!d.enabled || busy} onClick={flip}>
-              {on ? "Stop and revoke" : busy ? "Starting" : "Start a session"}
+            <Button size="sm" kind={on ? "danger" : "outline"} disabled={!d.enabled || busy || starting} onClick={flip}>
+              {on ? "Stop and revoke" : starting ? "Connecting" : busy ? "Starting" : "Start a session"}
             </Button>
           </Line>
+          {st.error && !on && (
+            <p className="py-2 text-[12px] text-ember">{st.error}</p>
+          )}
         </div>
       </div>
       <section>
@@ -577,8 +592,12 @@ export function RealGateway() {
 
 /* ---------- Components ---------- */
 export function RealComponents() {
-  const { toast } = useApp(),
+  const { s, set: appSet, toast } = useApp(),
     [d, load] = useGet("/api/components"),
+    [cf, , putCf] = useGet("/api/cloudflared-update-check"),
+    [lit, setLit] = useState(false),
+    cfRef = useRef<HTMLLIElement>(null),
+    wasBusy = useRef(false),
     jobs = d?.jobs || {},
     active = Object.values(jobs).some((j: any) => /download|install|run|start/.test(j.state || ""));
   useEffect(() => {
@@ -586,22 +605,136 @@ export function RealComponents() {
     const t = setInterval(load, 1500);
     return () => clearInterval(t);
   }, [active]);
+  /* Arriving from the startup toast ("Review"): ring the cloudflared row. */
+  useEffect(() => {
+    if (s?.highlightComponent !== "cloudflared" || !d) return;
+    const el = cfRef.current,
+      reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+    setLit(true);
+    const timer = setTimeout(() => {
+      setLit(false);
+      appSet({ highlightComponent: null });
+    }, 4500);
+    return () => clearTimeout(timer);
+  }, [s?.highlightComponent, d]);
+  /* A cloudflared update just finished: refresh everything and thank the user. */
+  useEffect(() => {
+    const j: any = jobs.cloudflared;
+    if (j?.state === "done" && wasBusy.current) {
+      wasBusy.current = false;
+      appSet({ cloudflaredUpdate: null });
+      load();
+      get("/api/cloudflared-update-check?force=1").then(putCf).catch(() => {});
+      if (j.version) toast(`cloudflared updated to ${j.version}.`);
+    } else if (j?.state === "downloading") wasBusy.current = true;
+  }, [jobs.cloudflared?.state]);
   if (!d) return <Wait>Looking at what's installed</Wait>;
+  const checkCf = () =>
+    get("/api/cloudflared-update-check?force=1")
+      .then((info: any) => {
+        putCf(info);
+        if (info?.update_available) appSet({ cloudflaredUpdate: info });
+        else appSet({ cloudflaredUpdate: null });
+      })
+      .catch((e: any) => toast(e.message));
   return (
     <>
       <p className="text-pretty text-soft">
         Free programs some features need. Chats work without any of them, and plugins install the ones they need by themselves.
       </p>
+      <div className="flex justify-end">
+        <Button size="sm" kind="quiet" onClick={checkCf}>
+          Check for cloudflared updates
+        </Button>
+      </div>
       <ul>
         {(d.components || []).map((c: any) => {
           const j: any = jobs[c.id],
             busy = j && /download|install|run|start/.test(j.state || "");
+          if (c.id !== "cloudflared")
+            return (
+              <li key={c.id}>
+                <Line title={c.name} desc={j?.error ? <span className="text-ember">{j.error}</span> : c.purpose}>
+                  {c.installed ? (
+                    <span className="flex items-center gap-1.5 text-[12px] text-mute">
+                      <Icon name="check" size={13} className="text-laurel" /> {c.version?.replace(/^v/, "") || "Installed"}
+                    </span>
+                  ) : (
+                    <Button
+                      size="sm"
+                      disabled={busy || c.install_kind === "unsupported"}
+                      onClick={() => post("/api/components/install", { id: c.id }).then(load, (e) => toast(e.message))}
+                    >
+                      {busy
+                        ? j.total
+                          ? `${Math.round((j.done / j.total) * 100)}%`
+                          : "Installing"
+                        : c.install_kind === "unsupported"
+                          ? "Use your system's installer"
+                          : "Install"}
+                    </Button>
+                  )}
+                </Line>
+              </li>
+            );
+          /* cloudflared: installed version, plus an alert + Update when a
+             newer release is known (managed copy only — a system-wide copy
+             is offered an Arena-managed one instead of being overwritten). */
+          const alert = !!c.installed && (!!c.update_available || !!cf?.update_available),
+            latest = cf?.latest || c.latest_version || s?.cloudflaredUpdate?.latest,
+            canUpdate = alert && (cf?.can_update ?? c.can_update);
           return (
-            <li key={c.id}>
-              <Line title={c.name} desc={j?.error ? <span className="text-ember">{j.error}</span> : c.purpose}>
+            <li key={c.id} ref={cfRef} className={cn(lit && "-mx-2 rounded-[10px] px-2 gateway-highlight")}>
+              <Line
+                title={c.name}
+                desc={
+                  j?.error ? (
+                    <span className="text-ember">{j.error}</span>
+                  ) : alert ? (
+                    <span>
+                      <span className="text-ochre">Update available: {latest}.</span> {c.purpose}
+                    </span>
+                  ) : (
+                    c.purpose
+                  )
+                }
+              >
                 {c.installed ? (
-                  <span className="flex items-center gap-1.5 text-[12px] text-mute">
-                    <Icon name="check" size={13} className="text-laurel" /> {c.version?.replace(/^v/, "") || "Installed"}
+                  <span className="flex items-center gap-2">
+                    {alert ? (
+                      <span className="flex items-center gap-1.5 text-[12px] font-medium text-ochre" title={`cloudflared ${latest} is available`}>
+                        <Icon name="warn" size={14} /> {c.version?.replace(/^v/, "") || "Installed"}
+                      </span>
+                    ) : (
+                      <span className="flex items-center gap-1.5 text-[12px] text-mute">
+                        <Icon name="check" size={13} className="text-laurel" /> {c.version?.replace(/^v/, "") || "Installed"}
+                      </span>
+                    )}
+                    {busy ? (
+                      <span className="text-[12px] text-mute">{j.progress ? `${j.progress}%` : "Updating"}</span>
+                    ) : alert && canUpdate ? (
+                      <Button
+                        size="sm"
+                        kind="primary"
+                        onClick={() =>
+                          post("/api/components/cloudflared/update", {})
+                            .then(load, (e: any) => toast(e.message))
+                        }
+                      >
+                        Update
+                      </Button>
+                    ) : alert ? (
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          post("/api/components/install", { id: "cloudflared", managed: true })
+                            .then(load, (e: any) => toast(e.message))
+                        }
+                      >
+                        Install managed copy
+                      </Button>
+                    ) : null}
                   </span>
                 ) : (
                   <Button
@@ -609,13 +742,7 @@ export function RealComponents() {
                     disabled={busy || c.install_kind === "unsupported"}
                     onClick={() => post("/api/components/install", { id: c.id }).then(load, (e) => toast(e.message))}
                   >
-                    {busy
-                      ? j.total
-                        ? `${Math.round((j.done / j.total) * 100)}%`
-                        : "Installing"
-                      : c.install_kind === "unsupported"
-                        ? "Use your system's installer"
-                        : "Install"}
+                    {busy ? "Installing" : c.install_kind === "unsupported" ? "Use your system's installer" : "Install"}
                   </Button>
                 )}
               </Line>
