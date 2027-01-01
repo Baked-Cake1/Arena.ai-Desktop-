@@ -12,6 +12,10 @@ It packs the Python engine (PyInstaller), builds the screens (esbuild), then wra
 (electron-builder). You need Python with requirements.txt and pyinstaller, and Node 22 or newer.
 The version lives only in arena/__init__.py.
 
+Before packing it checks this Python really has the requirements installed — PyInstaller only
+WARNINGS about a missing module (say, pywebview) and would otherwise ship an app that crashes at
+launch with ModuleNotFoundError — and it starts the packed engine once to prove it answers.
+
 NOTE: people on 1.9 update from inside the app, and that updater looks for a file called Arena-Desktop.exe.
 So the installer is saved under that name too. Upload it with every release, or they can't update.
 """
@@ -22,9 +26,15 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from importlib.util import find_spec
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 INIT, APP, DIST = ROOT / "arena" / "__init__.py", ROOT / "desktop", ROOT / "dist"
@@ -32,6 +42,102 @@ SYSTEM = {"win32": "win", "darwin": "mac"}.get(sys.platform, "linux")
 MADE = {"win": ("Arena-Desktop-Setup.exe", "Arena-Desktop-Portable.exe"),
         "linux": ("Arena-Desktop.AppImage", "Arena-Desktop.deb"),
         "mac": ("Arena-Desktop-mac-*.dmg",)}[SYSTEM]
+
+# Modules PyInstaller must be able to find in THIS python. A missing one is only
+# a warning to PyInstaller ("Hidden import 'webview' not found"), so the build
+# "succeeds" and the finished app dies at launch (the reported
+# ModuleNotFoundError: No module named 'webview'). Fail here instead, before
+# anything is packed. CI is immune because it installs requirements.lock first;
+# a local build run with a system python (or after a failed pip install) was not.
+REQUIRED_MODULES = ["webview", "flask", "PIL", "pystray", "requests", "rich"]
+if SYSTEM == "win":
+    REQUIRED_MODULES += ["winpty", "clr"]  # the terminal, and pywebview's Windows backend (pythonnet)
+
+
+def missing_required_modules() -> list:
+    missing = []
+    for name in REQUIRED_MODULES:
+        try:
+            found = find_spec(name)
+        except (ImportError, ValueError):
+            found = None
+        if found is None:
+            missing.append(name)
+    return missing
+
+
+def _fail_missing_modules(missing) -> None:
+    sys.exit(
+        f"\nerror: {', '.join(missing)} not installed in the Python running this build ({sys.executable}).\n"
+        "PyInstaller would only warn about this and produce an app that crashes on launch.\n"
+        "Install the dependencies into THIS python, then run the build again:\n"
+        f"    {sys.executable} -m pip install -r requirements.txt pyinstaller\n"
+        "(On Windows run .venv\\Scripts\\python scripts/build.py, not a system python.)\n")
+
+
+def _warned_required_modules() -> list:
+    """Required modules PyInstaller reported missing in build/engine/**/warn-*.txt."""
+    warned = set()
+    for warn in (ROOT / "build" / "engine").rglob("warn-*.txt"):
+        for line in warn.read_text(encoding="utf-8", errors="ignore").splitlines():
+            match = re.search(r"missing module named '?([A-Za-z0-9_.]+)'?", line)
+            if match:
+                warned.add(match.group(1))
+    return sorted(m for m in warned if m.split(".")[0] in REQUIRED_MODULES)
+
+
+def smoke_test_engine() -> None:
+    """Start the packed engine the way CI does and check that it answers.
+
+    The last line of defence against a build that packages fine but cannot
+    start (a missing module or DLL): fail here, showing the engine's own
+    output, instead of on the user's PC at launch."""
+    exe = APP / "engine" / "arena-engine" / ("arena-engine.exe" if SYSTEM == "win" else "arena-engine")
+    if not exe.is_file():
+        sys.exit(f"packed engine not found at {exe}; refusing to package a build without it")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    with tempfile.TemporaryDirectory(prefix="arena-engine-smoke-") as tmp:
+        tmp = pathlib.Path(tmp)
+        env = {**os.environ,
+               "ARENA_PORT": str(port),
+               "ARENA_UI_DIR": str(APP / "dist"),
+               "ARENA_CONFIG_DIR": str(tmp / "cfg"),
+               "ARENA_PROJECTS_DIR": str(tmp / "projects")}
+        env.pop("ARENA_PARENT_PID", None)  # the smoke engine must not follow this script's parent
+        log_path = tmp / "engine.log"
+        with log_path.open("wb") as log:
+            proc = subprocess.Popen([str(exe), "--engine"], env=env, stdout=log, stderr=subprocess.STDOUT)
+            try:
+                deadline = time.time() + 60
+                answered = False
+                while time.time() < deadline:
+                    if proc.poll() is not None:
+                        break
+                    try:
+                        body = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2).read().decode("utf-8", "ignore")
+                    except (OSError, urllib.error.URLError):
+                        body = ""
+                    if "api-token" in body:
+                        answered = True
+                        break
+                    time.sleep(0.5)
+                if answered:
+                    print("Packed engine starts and answers.")
+                    return
+                tail = log_path.read_text(encoding="utf-8", errors="ignore")[-2000:].strip()
+                exited = f" (it exited with code {proc.poll()})" if proc.poll() is not None else ""
+                sys.exit(f"packed engine did not answer on port {port} within 60 seconds{exited}.\n"
+                         "Not packaging a build that cannot start. Engine output:\n"
+                         f"{tail or '(no output captured — on Windows a missing module shows as a dialog in the packed app)'}\n")
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
 
 
 def read_version() -> str:
@@ -86,6 +192,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bump", choices=["patch", "minor", "major"])
     args = ap.parse_args()
+    missing = missing_required_modules()
+    if missing:
+        _fail_missing_modules(missing)
     version = bump(args.bump) if args.bump else read_version()
     print(f"Building Arena Desktop {version} for {SYSTEM}")
 
@@ -97,9 +206,13 @@ def main() -> None:
 
     run(sys.executable, "-m", "PyInstaller", "arena-cli.spec", "--noconfirm",
         "--distpath", str(APP / "engine"), "--workpath", "build/engine", ARENA_ENGINE="1")
+    warned_missing = _warned_required_modules()
+    if warned_missing:
+        _fail_missing_modules(warned_missing)
     if not (APP / "node_modules").is_dir():
         run("npm", "ci", cwd=APP)
     run("node", "build.mjs", cwd=APP)
+    smoke_test_engine()
     shutil.rmtree(APP / "release", ignore_errors=True)
     env = {"CSC_IDENTITY_AUTO_DISCOVERY": "false"}
     if SYSTEM == "win":
