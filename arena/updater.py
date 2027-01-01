@@ -28,6 +28,27 @@ from arena.signed_release import verify as _verify_signature
 
 REPO_API = "https://api.github.com/repos/PlayzAe/arena.ai-desktop"
 ASSET_NAME = "Arena-Desktop.exe"
+
+# Updates can come from two release sources. "plus" is this repo (the fork):
+# the default, so existing users keep getting "+" builds instead of silently
+# migrating to upstream. "upstream" is the original project; switching to it
+# is offered only when it actually has a newer release, and the UI warns
+# that "+"-only features will be gone. Both publish the same asset names, so
+# pick_asset/download/apply are shared; only the release lookup differs.
+SOURCES: Dict[str, Dict[str, str]] = {
+    "plus": {"id": "plus", "label": "Arena Desktop+",
+             "repo": "Baked-Cake1/Arena.ai-Desktop-",
+             "api": "https://api.github.com/repos/Baked-Cake1/Arena.ai-Desktop-"},
+    "upstream": {"id": "upstream", "label": "Arena Desktop",
+                 "repo": "PlayzAe/arena.ai-desktop",
+                 "api": "https://api.github.com/repos/PlayzAe/arena.ai-desktop"},
+}
+DEFAULT_SOURCE = "plus"
+SOURCE_IDS = ("plus", "upstream")
+
+
+def source_info(source: str) -> Dict[str, str]:
+    return SOURCES.get(str(source or "")) or SOURCES[DEFAULT_SOURCE]
 UPDATES_DIR = CONFIG_DIR / "updates"
 WHATSNEW_FILE = CONFIG_DIR / "whatsnew.json"
 UNINSTALL_KEY = r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ArenaDesktop"

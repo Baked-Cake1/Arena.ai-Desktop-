@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Bar, Button, cn, EASE, Field, Icon, IconButton, inputCls, Mark, Rich, Segmented, Select, Switch, useApp } from "./ui";
 import { del, get, post, useGet } from "./api";
+import { leadUpdateSource, visibleUpdateSources } from "./update-sources";
 import { Sheet } from "./pages";
 import { Room } from "./panel";
 import { clock } from "./limit";
@@ -756,79 +757,61 @@ export function RealComponents() {
 
 /* ---------- Versions and updates ---------- */
 export function RealUpdates() {
-  const { toast, s } = useApp(),
-    [d, , put] = useGet("/api/update-check"),
+  const { s, set: appSet } = useApp(),
+    [d, , put] = useGet("/api/update-check?source=all"),
     [cfg, reload] = useGet("/api/settings"),
-    [busy, setBusy] = useState(false),
-    [job, setJob] = useState<any>(null);
+    [busy, setBusy] = useState(false);
   const check = async () => {
     setBusy(true);
-    put(await get("/api/update-check?force=1").catch((e) => ({ ...d, error: e.message })));
+    put(await get("/api/update-check?source=all&force=1").catch((e) => ({ ...d, error: e.message })));
     setBusy(false);
   };
-  const install = async () => {
-    try {
-      await post("/api/update/download");
-      for (;;) {
-        const j = await get("/api/update/status");
-        setJob(j);
-        if (j.state === "ready") {
-          await post("/api/update/apply");
-          // The installer waits for the app to close, then opens the new one.
-          return void (window as any).desktop?.quit?.();
-        }
-        if (j.state === "error") throw new Error(j.error);
-        await new Promise((ok) => setTimeout(ok, 700));
-      }
-    } catch (e: any) {
-      setJob(null);
-      toast(e.message);
-    }
-  };
   if (!d) return <Wait>Checking GitHub</Wait>;
-  const pct = job?.total ? Math.round((job.done / job.total) * 100) : 0;
+  /* Both release sources, checked together. The lead source is "+" when it
+     has an update, otherwise upstream when it alone does. Nothing downloads
+     until the user picks a source in the menu (and presses Update there). */
+  const sources = d.sources || {},
+    lead = leadUpdateSource(sources),
+    anyUpdate = visibleUpdateSources(sources).length > 0,
+    openMenu = () => appSet({ updateMenu: { sources, current: d.current } });
   return (
     <>
       <section className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-lg bg-s2 p-5">
-        <Mark size={40} state={busy || job ? "thinking" : d.update ? "ask" : "idle"} />
+        <Mark size={40} state={busy ? "thinking" : anyUpdate ? "ask" : "idle"} />
         <div className="min-w-0 flex-1 basis-52">
           <p className="text-[15px] font-semibold">
-            {d.same_version ? `A newer build of ${d.latest} is ready` : d.update ? `Version ${d.latest} is ready` : `Arena Desktop ${d.current || s.version || ""}`}
+            {anyUpdate && lead?.same_version
+              ? `A newer build of ${lead.latest} is ready`
+              : anyUpdate
+                ? `Version ${lead?.latest} is ready`
+                : `Arena Desktop ${lead?.current || d.current || s.version || ""}`}
           </p>
           <p className="text-soft">
-            {job
-              ? job.state === "ready"
-                ? "The update takes over from here, and opens the app again."
-                : `Downloading, ${pct}%`
-              : d.error
-                ? `Couldn't check: ${d.error}`
-                : d.update
-                  ? "Your chats, settings and sign-in stay as they are."
-                  : d.latest
+            {busy
+              ? "Checking both update sources…"
+              : anyUpdate
+                ? "Choose where to update from. Arena Desktop+ keeps all your extra features."
+                : lead?.error || d.error
+                  ? `Couldn't check: ${lead?.error || d.error}`
+                  : lead?.latest
                     ? "You have the newest version."
                     : "Not checked yet."}
           </p>
         </div>
-        {d.update ? (
-          d.can_install ? (
-            <Button kind="primary" disabled={!!job} onClick={install}>
-              {job ? "Downloading" : "Update and restart"}
-            </Button>
-          ) : (
-            <Button kind="primary" icon="external" onClick={() => window.open(d.url, "_blank")}>
-              Open the download page
-            </Button>
-          )
+        {anyUpdate ? (
+          <Button kind="primary" onClick={openMenu}>
+            Review update
+          </Button>
         ) : (
           <Button disabled={busy} onClick={check}>
             {busy ? "Checking" : "Check for updates"}
           </Button>
         )}
       </section>
-      {d.notes?.length > 0 && (
+      {lead?.notes?.length > 0 && (
         <section>
-          <h2 className="mb-2 text-[15px] font-semibold">What's in {d.latest}</h2>
-          <Rich text={d.notes.map((n: string) => `- ${n}`).join("\n")} />
+          <h2 className="mb-2 text-[15px] font-semibold">What's in {lead.latest}</h2>
+          <Rich text={lead.notes.map((n: string) => `- ${n}`).join("\n")} />
         </section>
       )}
       {cfg && !cfg.error && (

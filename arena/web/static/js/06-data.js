@@ -29,12 +29,25 @@
     } catch { /* malformed URL: ignore */ }
   }
 
+  const UPDATE_SOURCE_ORDER = ['plus', 'upstream'];
+  function visibleUpdateSources(sources) {
+    return UPDATE_SOURCE_ORDER.map((id) => (sources?.[id] ? { ...sources[id], id } : null)).filter((x) => x?.update);
+  }
+  function leadUpdateInfo(all) {
+    const s = all?.sources || {};
+    if (s.plus?.update) return { ...s.plus, id: 'plus' };
+    if (s.upstream?.update) return { ...s.upstream, id: 'upstream' };
+    return { ...(s.plus || {}), id: 'plus' };
+  }
+
   function checkForUpdatesOnce() {
     if (state.demo || state.updateInfo) return;
-    API.updateCheck().then((info) => {
-      state.updateInfo = info;
-      if (info?.enabled !== false && info?.update && info?.latest) {
-        showUpdateIsland(info.latest, info.url, info);
+    API.updateCheck(false, 'all').then((info) => {
+      state.updateInfoAll = info;
+      const lead = leadUpdateInfo(info);
+      state.updateInfo = lead;
+      if (info?.enabled !== false && visibleUpdateSources(info.sources).length) {
+        showUpdateIsland(lead.latest, lead.url, { ...lead, sources: info.sources });
       }
     }).catch(() => {});
   }
@@ -57,22 +70,51 @@
     }).catch(() => {});
   }
 
-  function openUpdateModal(info) {
-    const notes = Array.isArray(info.notes) ? info.notes : [];
-    const hint = el('p', { class: 'modal-note', text: info.can_install
-      ? 'One click: the app downloads the update, closes, installs it and opens again by itself. Your chats and settings stay.'
-      : 'Open the download page to get this version.' });
+  function openUpdateModal(sources) {
+    const list = visibleUpdateSources(sources);
+    if (!list.length) return;
+    let selected = list.find((x) => x.id === 'plus') || list[0];
+    const warn = el('div', { class: 'update-source-warn', role: 'alert', hidden: true },
+      el('strong', { text: 'Heads up: ' }),
+      el('span', { text: 'updating to Arena Desktop from upstream will remove all Arena Desktop+ extra features — the Gateway, cloudflared tooling and other plus-only additions. Your chats, settings and sign-in stay as they are.' }));
+    const notesWrap = el('div', {});
+    const hint = el('p', { class: 'modal-note' });
+    const renderSelected = () => {
+      warn.hidden = selected.id !== 'upstream';
+      hint.textContent = selected.can_install
+        ? 'One click: the app downloads the update, closes, installs it and opens again by itself. Your chats and settings stay.'
+        : 'Open the download page to get this version.';
+      clear(notesWrap);
+      const notes = Array.isArray(selected.notes) ? selected.notes : [];
+      if (notes.length) {
+        notesWrap.appendChild(el('h3', { class: 'modal-section-title', text: `What is new in ${selected.latest}` }));
+        notesWrap.appendChild(el('ul', { class: 'update-notes' }, ...notes.map((n) => el('li', { text: n }))));
+      }
+    };
+    const rows = list.map((x) => {
+      const radio = el('input', { type: 'radio', name: 'update-source', value: x.id, checked: x.id === selected.id || undefined });
+      radio.addEventListener('change', () => { selected = x; renderSelected(); });
+      return el('label', { class: 'update-source-row' },
+        radio,
+        el('span', { class: 'update-source-text' },
+          el('span', { class: 'update-source-name', text: `${x.label || x.id}${x.same_version ? ' — newer build' : ''}` }),
+          el('span', { class: 'update-source-sub', text: `${x.repo || ''} · v${x.latest || ''}${x.prerelease ? ' · pre-release' : ''}` })),
+        x.id === 'upstream' ? el('span', { class: 'update-source-warnicon', 'aria-label': 'Upstream: plus features will be removed', text: '⚠' }) : null);
+    });
     const content = el('div', {},
-      el('p', { class: 'modal-copy', text: `Version ${info.latest} is ready. You have ${info.current}.` }),
-      notes.length ? el('h3', { class: 'modal-section-title', text: 'What is new' }) : null,
-      notes.length ? el('ul', { class: 'update-notes' }, ...notes.map((n) => el('li', { text: n }))) : null,
+      el('p', { class: 'modal-copy', text: 'Pick the release source. Only sources with a newer release are listed.' }),
+      el('div', { class: 'update-source-list', role: 'radiogroup', 'aria-label': 'Update source' }, ...rows),
+      warn,
+      notesWrap,
       hint);
     const fill = el('span', { class: 'update-bar-fill' });
     const bar = el('div', { class: 'update-bar is-wait', hidden: true, role: 'progressbar', 'aria-label': 'Download progress' }, fill);
     content.appendChild(bar);
+    renderSelected();
     const install = async () => {
+      if (!selected.can_install) { window.open(selected.url, '_blank', 'noopener'); return; }
       bar.hidden = false;
-      const start = await API.updateDownload();
+      const start = await API.updateDownload(selected.id);
       if (!start?.ok) throw new Error(start?.error || 'Could not start the download.');
       for (;;) {
         await new Promise((r) => setTimeout(r, 400));
@@ -88,17 +130,18 @@
       }
       bar.classList.remove('is-wait'); fill.style.width = '100%';
       hint.textContent = 'Installing and restarting…';
-      const res = await API.updateApply();
+      const res = await API.updateApply(selected.id);
       if (!res?.ok) throw new Error(res?.error || 'Could not start the update.');
       return false;
     };
+    const anyInstall = list.some((x) => x.can_install);
     mountModal({
-      title: 'Update available', subtitle: `Arena Desktop ${info.latest}`, content,
+      title: 'Where do you want to update from?', subtitle: selected.id === 'upstream' ? 'Upstream removes plus features' : 'Arena Desktop+ keeps every extra feature', content,
       actions: [
         { label: 'Later' },
-        info.can_install
+        anyInstall
           ? { label: 'Update now', variant: 'primary', icon: 'download', autofocus: true, onClick: install }
-          : { label: 'Open download page', variant: 'primary', icon: 'external', onClick: async () => { window.open(info.url, '_blank', 'noopener'); } }
+          : { label: 'Open download page', variant: 'primary', icon: 'external', onClick: install }
       ]
     });
   }
@@ -114,7 +157,8 @@
     close.addEventListener('click', (e) => { e.stopPropagation(); island.remove(); });
     island.appendChild(close);
     island.addEventListener('click', () => {
-      if (info?.can_install) openUpdateModal(info);
+      if (info?.sources && visibleUpdateSources(info.sources).length) openUpdateModal(info.sources);
+      else if (info?.can_install) openUpdateModal({ plus: info });
       else if (url) window.open(url, '_blank', 'noopener');
       else openSettings('about');
     });

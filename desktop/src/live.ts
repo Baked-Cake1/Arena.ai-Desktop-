@@ -493,6 +493,25 @@ function make(now: any) {
     }
   };
 
+  /* Once per launch, ask both release sources (server caches each for 6h,
+     silent when update checks are off). If either has an update, one toast —
+     its Review action opens the "where from?" menu, which lists only the
+     sources that actually have an update. */
+  const appUpdateCheck = async () => {
+    try {
+      const info: any = await get("/api/update-check?source=all");
+      if (!info || info.enabled === false || !info.sources) return;
+      const any = Object.values(info.sources).some((x: any) => x?.update);
+      if (!any) return;
+      set({ updateSources: info.sources });
+      toast("An update is available.", "Review", () =>
+        set({ updateMenu: { sources: info.sources, current: info.current } }),
+      );
+    } catch {
+      /* offline or backend hiccup: never interrupt startup */
+    }
+  };
+
   return {
     start() {
       const go = (f: any) => f().catch(() => {});
@@ -511,6 +530,7 @@ function make(now: any) {
       });
       (go(status), go(models), go(keys), go(place), go(plugins), go(skills), credits());
       setTimeout(() => cloudflaredCheck().catch(() => {}), 3000);
+      setTimeout(() => appUpdateCheck().catch(() => {}), 7000);
       const t = setInterval(() => !document.hidden && go(status), 5000);
       return () => clearInterval(t);
     },

@@ -545,28 +545,54 @@ def api_memory_save():
                     "folder": str(folder) if folder else None})
 
 
-_update_cache = {"t": 0.0, "data": None}
+_update_cache: dict = {}
 _release_cache: dict = {}
 
 
-@app.route("/api/update-check")
-def api_update_check():
-    """Compare APP_VERSION with the latest GitHub release (cached 6h).
+def _update_slot(source: str, channel: str) -> str:
+    return f"{channel}:{source}"
 
-    With the beta channel on, the newest pre-release counts too; each
-    channel keeps its own cache slot."""
+
+def _seen_key(source: str) -> str:
+    return f"update_seen_{source}"
+
+
+def _source_seen(cfg: dict, source: str):
+    """This source's seen stamp; upstream also honours the legacy single
+    `update_seen` key written before sources existed."""
+    seen = cfg.get(_seen_key(source))
+    if source == "upstream" and seen is None:
+        seen = cfg.get("update_seen")
+    return seen
+
+
+def _stamp_seen(source: str, version, sha) -> None:
     cfg = load_config()
+    cfg[_seen_key(source)] = {"version": version, "sha": sha}
+    if source == "upstream":
+        cfg["update_seen"] = {"version": version, "sha": sha}  # legacy mirror
+    save_config(cfg)
+
+
+def _empty_update_info(source: str, channel: str) -> dict:
+    meta = updater.source_info(source)
+    return {"source": source, "label": meta["label"], "repo": meta["repo"],
+            "current": APP_VERSION, "latest": None, "update": False, "url": None,
+            "error": None, "channel": channel, "prerelease": False}
+
+
+def _update_check_one(source: str, cfg: dict, force: bool) -> dict:
+    """One source's check result (cached 6h per channel+source)."""
     enabled = cfg.get("update_check") is not False
     beta = cfg.get("beta_updates") is True
     channel = "beta" if beta else "stable"
-    force = request.args.get("force") == "1"
+    slot_key = _update_slot(source, channel)
     now = time.time()
-    slot = _update_cache.setdefault(channel, {"t": 0.0, "data": None})
+    slot = _update_cache.setdefault(slot_key, {"t": 0.0, "data": None})
     if not force and slot["data"] and now - slot["t"] < 6 * 3600:
-        return jsonify(dict(slot["data"], enabled=enabled, cached=True))
-    data = {"current": APP_VERSION, "latest": None, "update": False, "url": None,
-            "error": None, "channel": channel, "prerelease": False}
-    repo = "https://api.github.com/repos/PlayzAe/arena.ai-desktop"
+        return dict(slot["data"], enabled=enabled, cached=True)
+    data = _empty_update_info(source, channel)
+    repo = updater.source_info(source)["api"]
     url = f"{repo}/releases?per_page=10" if beta else f"{repo}/releases/latest"
     try:
         r = requests.get(url,
@@ -581,28 +607,63 @@ def api_update_check():
             data["url"] = payload.get("html_url")
             data["prerelease"] = bool(payload.get("prerelease"))
             data.update(updater.release_info(payload))
-            seen, sha = cfg.get("update_seen"), data.get("sha256") or ""
+            seen, sha = _source_seen(cfg, source), data.get("sha256") or ""
             data["update"] = bool(latest) and updater.is_newer(latest, APP_VERSION, sha, seen)
             data["same_version"] = data["update"] and latest == APP_VERSION
             if latest == APP_VERSION and sha and not data["update"] and seen != {"version": latest, "sha": sha}:
-                cfg = load_config()
-                cfg["update_seen"] = {"version": latest, "sha": sha}
-                save_config(cfg)
-            _release_cache[channel] = payload
+                _stamp_seen(source, latest, sha)
+            _release_cache[slot_key] = payload
         else:
             data["error"] = f"GitHub returned {r.status_code}"
     except Exception as e:
         data["error"] = f"{type(e).__name__}: {e}"
     slot.update(t=now, data=data)
-    return jsonify(dict(data, enabled=enabled))
+    return dict(data, enabled=enabled)
+
+
+@app.route("/api/update-check")
+def api_update_check():
+    """Compare APP_VERSION with the latest GitHub release (cached 6h).
+
+    Sources: `?source=plus` (default, this repo) or `?source=upstream`
+    return that source's result alone; `?source=all` returns both under
+    "sources" so the UI can offer a choice only between sources that
+    actually have an update. With the beta channel on, the newest
+    pre-release counts too; each channel+source keeps its own cache slot."""
+    cfg = load_config()
+    enabled = cfg.get("update_check") is not False
+    beta = cfg.get("beta_updates") is True
+    channel = "beta" if beta else "stable"
+    force = request.args.get("force") == "1"
+    source = str(request.args.get("source") or updater.DEFAULT_SOURCE)
+    if source == "all":
+        if not enabled:
+            sources = {sid: dict(_empty_update_info(sid, channel), enabled=False)
+                       for sid in updater.SOURCE_IDS}
+            return jsonify({"enabled": False, "current": APP_VERSION,
+                            "channel": channel, "sources": sources})
+        sources = {sid: _update_check_one(sid, cfg, force) for sid in updater.SOURCE_IDS}
+        return jsonify({"enabled": enabled, "current": APP_VERSION,
+                        "channel": channel, "sources": sources})
+    if source not in updater.SOURCES:
+        return jsonify({"ok": False, "error": f"Unknown update source: {source}"}), 400
+    return jsonify(_update_check_one(source, cfg, force))
+
+
+def _cached_update(source: str):
+    beta = load_config().get("beta_updates") is True
+    slot_key = _update_slot(source, "beta" if beta else "stable")
+    info = (_update_cache.get(slot_key) or {}).get("data")
+    return info, _release_cache.get(slot_key)
 
 
 @app.route("/api/update/download", methods=["POST"])
 def api_update_download():
-    beta = load_config().get("beta_updates") is True
-    channel = "beta" if beta else "stable"
-    info = (_update_cache.get(channel) or {}).get("data")
-    release = _release_cache.get(channel)
+    data = request.get_json(silent=True) or {}
+    source = str(data.get("source") or updater.DEFAULT_SOURCE)
+    if source not in updater.SOURCES:
+        return jsonify({"ok": False, "error": f"Unknown update source: {source}"}), 400
+    info, release = _cached_update(source)
     if not info or not info.get("update") or not release:
         return jsonify({"ok": False, "error": "Check for updates first."}), 400
     result = updater.start_download(info, release)
@@ -616,13 +677,16 @@ def api_update_status():
 
 @app.route("/api/update/apply", methods=["POST"])
 def api_update_apply():
+    data = request.get_json(silent=True) or {}
+    source = str(data.get("source") or updater.DEFAULT_SOURCE)
+    if source not in updater.SOURCES:
+        return jsonify({"ok": False, "error": f"Unknown update source: {source}"}), 400
     result = updater.apply()
     if result.get("ok"):
-        data = (_update_cache.get("beta" if load_config().get("beta_updates") is True else "stable") or {}).get("data") or {}
-        if data.get("sha256"):
-            cfg = load_config()
-            cfg["update_seen"] = {"version": data.get("latest"), "sha": data["sha256"]}
-            save_config(cfg)
+        info, _release = _cached_update(source)
+        info = info or {}
+        if info.get("sha256"):
+            _stamp_seen(source, info.get("latest"), info["sha256"])
         threading.Timer(0.8, os._exit, args=(0,)).start()
     return jsonify(result), (200 if result.get("ok") else 400)
 
