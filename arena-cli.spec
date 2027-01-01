@@ -4,6 +4,7 @@ PyInstaller spec for Arena.ai Desktop — native Windows app via pywebview + Fla
 Bundles static assets (HTML/CSS/JS) and the full arena package into a single .exe.
 """
 
+import importlib.util
 import os
 
 from PyInstaller.utils.hooks import collect_all
@@ -13,16 +14,39 @@ pty_data, pty_bin, pty_imports = collect_all('winpty') if os.name == 'nt' else (
 pty_data = [d for d in pty_data if 'tests' not in d[1]]
 pty_imports = [m for m in pty_imports if '.tests' not in m]
 
+# pywebview: its GUI backend (edgechromium/winforms/gtk/cocoa) is picked at run
+# time and its JS + WebView2 DLLs are package data, so bundle the whole
+# package (pywebview's own hook only adds the data files). collect_all also
+# fails the build HERE if pywebview is not installed in this Python: left to
+# itself PyInstaller only warns "Hidden import 'webview' not found" and still
+# ships an exe that dies at launch with
+# ModuleNotFoundError: No module named 'webview'.
+try:
+    _webview_found = importlib.util.find_spec('webview') is not None
+except (ImportError, ValueError):
+    _webview_found = False
+if not _webview_found:
+    raise SystemExit(
+        "pywebview is not installed in the Python running PyInstaller. "
+        "Install the build dependencies into THIS python first:\n"
+        "    python -m pip install -r requirements.txt pyinstaller\n"
+        "and run the build with that same python (on Windows the venv one: "
+        ".venv\\Scripts\\python scripts/build.py).")
+webview_data, webview_bin, webview_imports = collect_all('webview')
+if os.name != 'nt':  # the WebView2 DLLs are Windows-only; keep other builds lean
+    webview_data = [d for d in webview_data if not d[1].replace('\\', '/').startswith('webview/lib')]
+    webview_bin = [b for b in webview_bin if not b[0].lower().endswith('.dll')]
+
 a = Analysis(
     ['arena-cli.py'],
     pathex=['.'],
-    binaries=pty_bin,
+    binaries=pty_bin + webview_bin,
     datas=[
         ('arena/web/static', 'arena/web/static'),
         ('assets/logo.svg', 'assets'),
         ('assets/logo.png', 'assets'),
         ('assets/arena-cli.ico', 'assets'),
-    ] + pty_data,
+    ] + pty_data + webview_data,
     hiddenimports=[
         'arena',
         'arena.cli',
@@ -113,7 +137,7 @@ a = Analysis(
         'pystray._win32',
         'PIL',
         'PIL.Image',
-    ] + pty_imports,
+    ] + pty_imports + webview_imports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

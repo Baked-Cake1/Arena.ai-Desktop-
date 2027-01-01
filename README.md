@@ -188,6 +188,8 @@ cd desktop && npm ci && npm start                                     # run it
 
 It builds for the system you're on. For all of them at once, run **Build the app** under Actions on GitHub.
 
+Always run the build with the venv's Python, as above. `scripts/build.py` checks that this Python has `requirements.txt` installed before packing (and smoke-tests the packed engine afterwards): PyInstaller on its own only *warns* about a missing module such as `webview`, then ships an app that crashes on launch with `ModuleNotFoundError: No module named 'webview'`.
+
 ```bash
 .venv/Scripts/python -m pip install -r requirements-dev.txt
 .venv/Scripts/python -m pytest tests --ignore=tests/test_ui_browser.py

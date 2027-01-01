@@ -26,6 +26,24 @@ def _webview_gui() -> str:
     return "edgechromium" if sys.platform == "win32" else "gtk"
 
 
+def _import_webview():
+    """Import pywebview, or say plainly what is wrong instead of leaving a bare
+    ModuleNotFoundError traceback on screen. That traceback is what a build made
+    in a Python without requirements.txt installed (or a source run with the
+    wrong Python) used to die with."""
+    try:
+        import webview
+        return webview
+    except ImportError as exc:
+        raise SystemExit(
+            "pywebview (the 'webview' module) is not available, so no window can open.\n"
+            "Running from source: install the dependencies into this Python:\n"
+            "    python -m pip install -r requirements.txt\n"
+            "Using a built app: the build is incomplete — rebuild it after installing "
+            "requirements.txt (scripts/build.py checks this before packaging now)."
+        ) from exc
+
+
 def find_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -532,7 +550,7 @@ def _ensure_webview2() -> None:
 
 
 def main():
-    import webview
+    webview = _import_webview()
     from arena import contracts
     from arena.config import CONFIG_DIR
     from arena.engine import ENGINE
@@ -628,7 +646,7 @@ def engine_main():
     """--engine: the server and the arena.ai window, without the old main window.
     The Electron app starts this, shows its own screens from the same server, and
     the arena.ai window only appears for signing in and for human checks."""
-    import webview
+    webview = _import_webview()
     from arena import contracts
     from arena.config import CONFIG_DIR
     from arena.engine import ENGINE
