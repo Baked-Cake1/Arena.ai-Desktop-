@@ -30,6 +30,19 @@ MAX_STEPS = 20
 MAX_OUTPUT = 20000
 _TUNNEL_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
+# Quick Tunnel start-up hardening. A fresh trycloudflare hostname can take
+# seconds-to-minutes to appear in public DNS, and resolving it locally too
+# early poisons the local resolver with a cached NXDOMAIN — so the probe
+# waits for the registration line, confirms publication through a public
+# resolver (DoH), pauses before the first local lookup, and only then
+# health-checks. Starting stays in "starting" (never a false "on") until
+# the address really answers; an unexpected cloudflared exit restarts with
+# backoff instead of ending the session.
+PROBE_INITIAL_DELAY = 12.0
+PROBE_DEADLINE = 150.0
+RESTART_BACKOFF = (2, 4, 8, 16, 32)
+_DNS_JSON = "https://dns.google/resolve?name={host}&type=A"
+
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "ArenaDesktopGateway/1"
@@ -143,17 +156,33 @@ class GatewayManager:
         self._worker: Optional[threading.Thread] = None
         self._watchdog: Optional[threading.Thread] = None
         self._running = False
+        self._registered = False
+        self._tunnel_protocol: Optional[str] = None
+        self._quic_failures = 0
+        self._restart_reason: Optional[str] = None
+        self._restarting = False
+        self._restart_attempts = 0
+        self._probe_gen = 0
+        self._log_lines: deque = deque(maxlen=30)
 
     # ---------- status ----------
     def summary(self) -> Dict[str, Any]:
         return {"active": self._state == "on", "state": self._state,
                 "servers": len(self._servers) if self._state == "on" else 0}
 
+    def _detail(self) -> str:
+        """Last sanitized cloudflared log line (tunnel address redacted)."""
+        if self._log_lines:
+            return self._log_lines[-1]
+        return self._last_error or ""
+
     def status(self, include_pairing: bool = False) -> Dict[str, Any]:
         out = {
             "state": self._state, "url": self._url, "servers": list(self._servers),
             "started_at": self._created or None, "expires_at": self._expires or None,
-            "error": self._last_error, "calls": list(reversed(self._calls)),
+            "error": self._last_error, "detail": self._detail(),
+            "protocol": self._tunnel_protocol, "restarting": self._restarting,
+            "calls": list(reversed(self._calls)),
         }
         if include_pairing and self._state == "on":
             out["pairing"] = self._token
@@ -181,43 +210,57 @@ class GatewayManager:
                 if sorted(servers) == sorted(self._servers):
                     return self.status(include_pairing=True)
                 self.stop("restart with a different server set")
-            cf = self._cloudflared_path() if tunnel else None
-            if tunnel and cf is None:
-                self._state = "needs_cloudflared"
-                self._last_error = "cloudflared is not installed"
-                return self.status(include_pairing=True)
-            self._state = "starting"
-            self._last_error = None
-            self._servers = list(servers)
-            self._token = secrets.token_urlsafe(32)
-            self._created = time.time()
-            self._expires = self._created + hard_hours * 3600
-            self._idle_seconds = max(60, idle_minutes * 60)
-            self._touch()
-            self._ready.clear()
-            try:
-                self._index = self._filtered_index()
-                self._start_http()
-                self._running = True
-                self._worker = threading.Thread(target=self._worker_loop, daemon=True)
-                self._worker.start()
-                if tunnel:
-                    self._start_tunnel(str(cf))
-                else:
-                    self._url = f"http://127.0.0.1:{self._http.server_address[1]}"
-                    self._state = "on"
-                    self._ready.set()
-                self._watchdog = threading.Thread(target=self._watchdog_loop, daemon=True)
-                self._watchdog.start()
-            except Exception as e:
-                self._last_error = f"{type(e).__name__}: {e}"
-                self._cleanup()
-                self._state = "off"
-                return self.status(include_pairing=True)
+            if self._state == "starting":
+                # A tunnel is already coming up in the background (its DNS
+                # can take minutes); just wait a little longer for it below
+                # instead of tearing it down and starting over.
+                pass
+            else:
+                cf = self._cloudflared_path() if tunnel else None
+                if tunnel and cf is None:
+                    self._state = "needs_cloudflared"
+                    self._last_error = "cloudflared is not installed"
+                    return self.status(include_pairing=True)
+                self._state = "starting"
+                self._last_error = None
+                self._servers = list(servers)
+                self._token = secrets.token_urlsafe(32)
+                self._created = time.time()
+                self._expires = self._created + hard_hours * 3600
+                self._idle_seconds = max(60, idle_minutes * 60)
+                self._touch()
+                self._ready.clear()
+                self._registered = False
+                self._quic_failures = 0
+                self._restart_reason = None
+                self._restarting = False
+                self._restart_attempts = 0
+                self._log_lines.clear()
+                try:
+                    self._index = self._filtered_index()
+                    self._start_http()
+                    self._running = True
+                    self._worker = threading.Thread(target=self._worker_loop, daemon=True)
+                    self._worker.start()
+                    if tunnel:
+                        self._start_tunnel(str(cf))
+                    else:
+                        self._url = f"http://127.0.0.1:{self._http.server_address[1]}"
+                        self._state = "on"
+                        self._ready.set()
+                    self._watchdog = threading.Thread(target=self._watchdog_loop, daemon=True)
+                    self._watchdog.start()
+                except Exception as e:
+                    self._last_error = f"{type(e).__name__}: {e}"
+                    self._cleanup()
+                    self._state = "off"
+                    return self.status(include_pairing=True)
         self._ready.wait(max(0.0, wait_seconds))
         if self._state == "starting":
-            self._last_error = "tunnel did not come up in time"
-            self.stop("startup timeout")
+            # Not machine-readable as ready yet — but the probe keeps going
+            # in the background and will flip this to "on" (or fail it) when
+            # Cloudflare DNS catches up. Never report a false "on".
+            self._info("tunnel still connecting; continuing in the background")
         return self.status(include_pairing=True)
 
     def stop(self, reason: str = "stopped") -> Dict[str, Any]:
@@ -234,6 +277,8 @@ class GatewayManager:
 
     def _cleanup(self) -> None:
         self._running = False
+        self._probe_gen += 1  # invalidate any probe/reader from the old tunnel
+        self._restart_reason = None
         with self._job_cv:
             self._job_cv.notify_all()
         if self._tunnel is not None:
@@ -266,51 +311,181 @@ class GatewayManager:
         self._http = server
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    def _start_tunnel(self, cf: str) -> None:
+    def _start_tunnel(self, cf: str, protocol: Optional[str] = None) -> None:
         port = self._http.server_address[1]
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        args = [cf, "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate"]
+        if protocol == "http2":
+            args += ["--protocol", "http2"]
+        self._tunnel_protocol = "http2" if protocol == "http2" else "quic"
+        self._registered = False
+        self._quic_failures = 0
+        self._probe_gen += 1
+        gen = self._probe_gen
         self._tunnel = subprocess.Popen(
-            [cf, "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate"],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             bufsize=1, creationflags=flags)
-        threading.Thread(target=self._tunnel_reader, daemon=True).start()
+        threading.Thread(target=self._tunnel_reader, args=(self._tunnel, gen),
+                         daemon=True).start()
 
-    def _tunnel_reader(self) -> None:
-        proc = self._tunnel
+    def _tunnel_reader(self, proc=None, gen: Optional[int] = None) -> None:
+        proc = proc or self._tunnel
+        gen = self._probe_gen if gen is None else gen
         if proc is None or proc.stdout is None:
             return
         try:
             for line in proc.stdout:
-                if not self._running:
+                if not self._running or gen != self._probe_gen:
                     return
-                match = _TUNNEL_URL.search(line or "")
+                text = line or ""
+                clean = _TUNNEL_URL.sub("***", text.strip())
+                if clean:
+                    self._log_lines.append(clean)
+                low = text.lower()
+                if "registered tunnel connection" in low:
+                    self._registered = True
+                if "failed to dial" in low and ("quic" in low or "7844" in low):
+                    self._quic_failures += 1
+                    if (self._quic_failures >= 3 and self._tunnel_protocol != "http2"
+                            and self._restart_reason is None):
+                        # QUIC looks blocked on this network: restart once on
+                        # HTTP/2 (TCP 7844) instead of waiting out the retries.
+                        self._restart_reason = "quic"
+                        try:
+                            proc.terminate()
+                        except Exception:
+                            pass
+                match = _TUNNEL_URL.search(text)
                 if match and not self._url:
                     self._url = match.group(0)
                     self._info("tunnel up")  # the address itself stays out of the log
-                    threading.Thread(target=self._probe_tunnel, daemon=True).start()
+                    threading.Thread(target=self._probe_tunnel, args=(gen,),
+                                     daemon=True).start()
         except Exception:
             pass
-        if self._running and self._state in ("starting", "on"):
-            self._last_error = "cloudflared exited"
-            self.stop("cloudflared exited")
+        # Process ended (EOF). An intentional stop already cleared _running;
+        # anything else gets a restart with backoff rather than killing the
+        # session — the HTTP server and pairing token stay alive throughout.
+        if not self._running or gen != self._probe_gen:
+            return
+        if self._state not in ("starting", "on"):
+            return
+        if self._restart_reason == "quic":
+            self._restart_reason = None
+            self._schedule_restart(protocol="http2", delay=1)
+            return
+        self._last_error = "cloudflared exited"
+        self._schedule_restart()
 
-    def _probe_tunnel(self) -> None:
-        deadline = time.time() + 40
-        while self._running and time.time() < deadline:
+    def _schedule_restart(self, protocol: Optional[str] = None,
+                          delay: Optional[float] = None) -> None:
+        """Restart cloudflared after an unexpected exit. `delay=None` is the
+        crash path: attempts are counted across restarts (only a successful
+        probe resets the count) so a crash-looping binary gives up instead
+        of respawning forever. An explicit delay (the QUIC->HTTP/2 switch)
+        does not count as a crash attempt."""
+        if self._restarting or not self._running:
+            return
+        if delay is None:
+            self._restart_attempts += 1
+            if self._restart_attempts > len(RESTART_BACKOFF):
+                self.stop("cloudflared exited repeatedly; giving up after retries")
+                return
+            delay = RESTART_BACKOFF[self._restart_attempts - 1]
+        self._restarting = True
+        self._state = "starting"
+        self._url = None
+        threading.Thread(target=self._restart_tunnel,
+                         args=(protocol or self._tunnel_protocol, delay),
+                         daemon=True).start()
+
+    def _restart_tunnel(self, protocol: Optional[str], delay: float) -> None:
+        retry = False
+        try:
+            end = time.time() + max(0.0, delay)
+            while self._running and time.time() < end:
+                time.sleep(0.2)
+            if not self._running:
+                return
+            cf = self._cloudflared_path()
+            if not cf:
+                retry = True
+            else:
+                try:
+                    self._state = "starting"
+                    self._ready.clear()
+                    self._start_tunnel(str(cf), protocol=protocol)
+                    self._info("tunnel restarting")
+                except Exception as e:
+                    self._last_error = f"{type(e).__name__}: {e}"
+                    retry = True
+        finally:
+            self._restarting = False
+        if retry and self._running:
+            self._schedule_restart(protocol=protocol)
+
+    def _dns_published(self, host: str) -> bool:
+        """True once public DNS (asked directly, bypassing the local resolver)
+        returns an address for the fresh hostname."""
+        try:
+            req = urllib.request.Request(
+                _DNS_JSON.format(host=host),
+                headers={"User-Agent": "ArenaDesktop-Gateway"})
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+            return bool(data.get("Answer"))
+        except Exception:
+            return False
+
+    def _probe_tunnel(self, gen: Optional[int] = None) -> None:
+        gen = self._probe_gen if gen is None else gen
+        url = self._url
+        if not url:
+            return
+        host = url.split("://", 1)[-1].split("/", 1)[0]
+        started = time.time()
+        deadline = started + PROBE_DEADLINE
+
+        def alive() -> bool:
+            return self._running and gen == self._probe_gen
+
+        # 1) Wait (briefly) for cloudflared's own registration line.
+        while alive() and not self._registered and time.time() < started + 30:
+            time.sleep(0.25)
+        # 2) Wait for the hostname to exist in public DNS — asking a public
+        #    resolver directly, so no early local NXDOMAIN gets cached.
+        published = False
+        while alive() and time.time() < deadline:
+            if self._dns_published(host):
+                published = True
+                break
+            time.sleep(2)
+        if not alive():
+            return
+        if not published:
+            self.stop("tunnel address never appeared in public DNS "
+                      "(Cloudflare can take minutes); try Start again")
+            return
+        # 3) Pause before the first local lookup (negative-cache guard),
+        #    then health-check through the address itself.
+        delay_end = time.time() + PROBE_INITIAL_DELAY
+        while alive() and time.time() < delay_end:
+            time.sleep(0.25)
+        while alive() and time.time() < deadline:
             try:
-                with urllib.request.urlopen(f"{self._url}/v1/health", timeout=5) as resp:
+                with urllib.request.urlopen(f"{url}/v1/health", timeout=5) as resp:
                     if resp.status == 200:
                         self._state = "on"
                         self._ready.set()
+                        self._restart_attempts = 0
                         self._touch()
+                        self._info("tunnel reachable")
                         return
             except Exception:
                 pass
             time.sleep(1.5)
-        if self._running and self._state == "starting":
-            # Tunnel DNS can lag; the agent can still reach it shortly after.
-            self._state = "on"
-            self._ready.set()
+        if alive() and self._state == "starting":
+            self.stop("tunnel address still not reachable after waiting for DNS")
 
     def _watchdog_loop(self) -> None:
         while self._running:

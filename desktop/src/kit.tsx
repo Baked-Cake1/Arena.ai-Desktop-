@@ -244,6 +244,8 @@ const fresh = () => {
     need: null,
     gatewayAsk: false,
     highlightGateway: null,
+    highlightComponent: null,
+    cloudflaredUpdate: null,
     gateway: null,
   };
 };
@@ -294,6 +296,8 @@ export function App({ screen = "home", theme, logo = "a", layout }: any) {
       need: null,
       gatewayAsk: false,
       highlightGateway: null,
+      highlightComponent: null,
+      cloudflaredUpdate: null,
       gatewayPromptOff: false,
       gateway: null,
       draft: "",

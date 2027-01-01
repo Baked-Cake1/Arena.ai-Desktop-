@@ -3310,6 +3310,299 @@ def test_components_cloudflared_install_verifies_hash(tmp_path, monkeypatch):
     assert components.install_status()["jobs"]["cloudflared"]["state"] == "error"
 
 
+def _cf_test_setup(tmp_path, monkeypatch):
+    from arena import components
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(components, "BIN_DIR", bin_dir)
+    monkeypatch.setattr(components, "_latest_cache", {"t": 0.0, "data": None})
+    return components, bin_dir
+
+
+def test_cloudflared_update_check_flags_newer_managed(tmp_path, monkeypatch):
+    components, bin_dir = _cf_test_setup(tmp_path, monkeypatch)
+    exe = bin_dir / ("cloudflared.exe" if components._is_windows() else "cloudflared")
+    exe.write_bytes(b"old")
+    fetches = []
+
+    def fake_latest():
+        fetches.append(1)
+        return {"version": "2026.12.2", "url": "https://example.invalid/cf.exe",
+                "sha256": "ab" * 32, "size": 123,
+                "asset": "cloudflared-windows-amd64.exe", "published_at": None}
+
+    monkeypatch.setattr(components, "cloudflared_path", lambda: exe)
+    monkeypatch.setattr(components, "_run_version",
+                        lambda args, key=None: "cloudflared version 2026.10.7")
+    monkeypatch.setattr(components, "_fetch_latest_cloudflared", fake_latest)
+    info = components.check_cloudflared_update(force=True)
+    assert info["installed"] and info["managed"] is True
+    assert info["current"] == "2026.10.7" and info["latest"] == "2026.12.2"
+    assert info["update_available"] is True
+    # cached: a second (unforced) check does not refetch
+    components.check_cloudflared_update()
+    assert len(fetches) == 1
+    # same version available -> no update
+    monkeypatch.setattr(components, "_fetch_latest_cloudflared",
+                        lambda: {**fake_latest(), "version": "2026.10.7"})
+    assert components.check_cloudflared_update(force=True)["update_available"] is False
+
+
+def test_cloudflared_update_replaces_managed_and_bounces_gateway(tmp_path, monkeypatch):
+    import hashlib
+    components, bin_dir = _cf_test_setup(tmp_path, monkeypatch)
+    payload = b"new-cloudflared-bytes"
+    exe = bin_dir / "cloudflared.exe"
+    exe.write_bytes(b"old-cloudflared-bytes")
+    events = []
+    monkeypatch.setattr(components, "_download",
+                        lambda url, dest, cid: dest.write_bytes(payload))
+
+    def fake_run(args, key=None):
+        data = Path(args[0]).read_bytes()
+        return ("cloudflared version 2026.12.2" if data == payload
+                else "cloudflared version 2026.10.7")
+
+    monkeypatch.setattr(components, "_run_version", fake_run)
+    info = {"version": "2026.12.2", "url": "https://example.invalid/cf.exe",
+            "sha256": hashlib.sha256(payload).hexdigest()}
+    components._update_cloudflared(
+        info, before_replace=lambda: events.append("stop"),
+        after_replace=lambda: events.append("restart"))
+    assert exe.read_bytes() == payload
+    assert events == ["stop", "restart"]
+    assert not (bin_dir / "cloudflared.exe.bak").exists()
+    job = components.install_status()["jobs"]["cloudflared"]
+    assert job["state"] == "done" and job["version"] == "2026.12.2"
+
+
+def test_cloudflared_update_rolls_back_when_binary_misreports(tmp_path, monkeypatch):
+    import hashlib
+    components, bin_dir = _cf_test_setup(tmp_path, monkeypatch)
+    payload = b"new-cloudflared-bytes"
+    exe = bin_dir / "cloudflared.exe"
+    exe.write_bytes(b"old-cloudflared-bytes")
+    events = []
+    monkeypatch.setattr(components, "_download",
+                        lambda url, dest, cid: dest.write_bytes(payload))
+    monkeypatch.setattr(components, "_run_version",
+                        lambda args, key=None: "cloudflared version 2026.10.7")
+    info = {"version": "2026.12.2", "url": "https://example.invalid/cf.exe",
+            "sha256": hashlib.sha256(payload).hexdigest()}
+    components._update_cloudflared(
+        info, before_replace=lambda: events.append("stop"),
+        after_replace=lambda: events.append("restart"))
+    assert exe.read_bytes() == b"old-cloudflared-bytes"  # restored
+    assert events == ["stop", "restart"]  # tunnel restarted on the old copy
+    job = components.install_status()["jobs"]["cloudflared"]
+    assert job["state"] == "error" and "restored" in job["error"]
+
+
+def test_cloudflared_update_bad_checksum_never_touches_tunnel(tmp_path, monkeypatch):
+    components, bin_dir = _cf_test_setup(tmp_path, monkeypatch)
+    exe = bin_dir / "cloudflared.exe"
+    exe.write_bytes(b"old-cloudflared-bytes")
+    events = []
+    monkeypatch.setattr(components, "_download",
+                        lambda url, dest, cid: dest.write_bytes(b"tampered"))
+    info = {"version": "2026.12.2", "url": "https://example.invalid/cf.exe",
+            "sha256": "0" * 64}
+    components._update_cloudflared(
+        info, before_replace=lambda: events.append("stop"),
+        after_replace=lambda: events.append("restart"))
+    assert exe.read_bytes() == b"old-cloudflared-bytes"
+    assert events == ["restart"]  # gateway was never stopped (restart is a no-op there)
+    assert components.install_status()["jobs"]["cloudflared"]["state"] == "error"
+
+
+def test_start_update_refuses_unmanaged_cloudflared(tmp_path, monkeypatch):
+    components, _bin = _cf_test_setup(tmp_path, monkeypatch)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    system_exe = elsewhere / "cloudflared.exe"
+    system_exe.write_bytes(b"system")
+    monkeypatch.setattr(components, "cloudflared_path", lambda: system_exe)
+    result = components.start_update_cloudflared()
+    assert result["ok"] is False and result["code"] == "unmanaged"
+
+
+def test_managed_install_takes_over_system_cloudflared(tmp_path, monkeypatch):
+    import hashlib
+    components, bin_dir = _cf_test_setup(tmp_path, monkeypatch)
+    payload = b"managed-cloudflared"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    system_exe = elsewhere / "cloudflared.exe"
+    system_exe.write_bytes(b"system")
+    monkeypatch.setattr(components, "cloudflared_path", lambda: system_exe)
+    monkeypatch.setattr(components, "_is_windows", lambda: True)
+    monkeypatch.setattr(components, "CLOUDFLARED_SHA256",
+                        hashlib.sha256(payload).hexdigest())
+    monkeypatch.setattr(components, "_download",
+                        lambda url, dest, cid: dest.write_bytes(payload))
+    monkeypatch.setattr(components, "_run_version",
+                        lambda args, key=None: "cloudflared version 2026.10.7")
+    result = components.start_install("cloudflared", managed=True)
+    assert result.get("ok") is True and not result.get("already")
+    managed_exe = bin_dir / "cloudflared.exe"
+    for _ in range(100):
+        if managed_exe.exists() and components.install_status()["jobs"]["cloudflared"]["state"] == "done":
+            break
+        time.sleep(0.05)
+    assert managed_exe.read_bytes() == payload
+
+
+def test_cloudflared_update_check_endpoint_gating_and_stamp(web, monkeypatch):
+    appmod, c, cfg, _use, _sent = web
+    calls = []
+
+    def fake_check(force=False):
+        calls.append(force)
+        return {"installed": True, "managed": True, "current": "2026.10.7",
+                "latest": "2026.12.2", "update_available": True, "can_update": True,
+                "checked_at": 123.0, "error": None, "asset": "cf.exe", "size": 1}
+
+    monkeypatch.setattr(appmod.components, "check_cloudflared_update", fake_check)
+    cfg.update({"update_check": True})
+    cfg.pop("cloudflared_update_seen", None)
+    cfg.pop("cloudflared_checked_at", None)
+    cfg.pop("cloudflared_latest", None)
+    body = c.get("/api/cloudflared-update-check").get_json()
+    assert body["enabled"] is True and body["update"] is True
+    assert cfg.get("cloudflared_latest") == "2026.12.2"  # 24h stamp persisted
+    # within 24h: answered from the stamp, no second network check
+    body2 = c.get("/api/cloudflared-update-check").get_json()
+    assert len(calls) == 1 and body2["latest"] == "2026.12.2"
+    # seen this version: forced check -> no nag
+    cfg["cloudflared_update_seen"] = "2026.12.2"
+    body3 = c.get("/api/cloudflared-update-check?force=1").get_json()
+    assert body3["update"] is False and body3["update_available"] is True
+    # update checks off: silent, no network at all
+    cfg["update_check"] = False
+    before = len(calls)
+    body4 = c.get("/api/cloudflared-update-check?force=1").get_json()
+    assert body4["enabled"] is False and body4["update"] is False and len(calls) == before
+
+
+def _gateway_mgr(cf_path):
+    from arena.gateway import GatewayManager
+    return GatewayManager(tool_index=lambda: {},
+                          call_tool=lambda alias, args: "",
+                          approve=lambda *a: True,
+                          cloudflared_path=lambda: cf_path)
+
+
+def _fake_cloudflared(tmp_path, body):
+    script = tmp_path / "cloudflared-fake"
+    script.write_text("#!/usr/bin/env python3\n" + body)
+    script.chmod(0o755)
+    return script
+
+
+def test_gateway_probe_waits_for_public_dns_then_marks_on(tmp_path, monkeypatch):
+    from arena import gateway as gwmod
+    mgr = _gateway_mgr(None)
+    mgr.start([], tunnel=False)
+    try:
+        answers = iter([False, True])
+        monkeypatch.setattr(mgr, "_dns_published", lambda host: next(answers, True))
+        monkeypatch.setattr(gwmod, "PROBE_INITIAL_DELAY", 0.05)
+        monkeypatch.setattr(gwmod, "PROBE_DEADLINE", 20.0)
+
+        class _Resp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout=None: _Resp())
+        mgr._state = "starting"
+        mgr._registered = True
+        mgr._url = "https://abc-def.trycloudflare.com"
+        mgr._ready.clear()
+        mgr._probe_tunnel(mgr._probe_gen)
+        assert mgr._state == "on" and mgr._ready.is_set()
+    finally:
+        mgr.stop()
+
+
+def test_gateway_probe_never_claims_on_when_dns_never_publishes(tmp_path, monkeypatch):
+    from arena import gateway as gwmod
+    mgr = _gateway_mgr(None)
+    mgr.start([], tunnel=False)
+    try:
+        monkeypatch.setattr(mgr, "_dns_published", lambda host: False)
+        monkeypatch.setattr(gwmod, "PROBE_DEADLINE", 0.2)
+        mgr._state = "starting"
+        mgr._registered = True
+        mgr._url = "https://abc-def.trycloudflare.com"
+        mgr._probe_tunnel(mgr._probe_gen)
+        assert mgr._state == "off"
+        assert "never appeared in public DNS" in (mgr._last_error or "")
+    finally:
+        mgr.stop()
+
+
+def test_gateway_restarts_crashing_cloudflared_with_backoff(tmp_path, monkeypatch):
+    from arena import gateway as gwmod
+    count = tmp_path / "spawns.txt"
+    monkeypatch.setenv("CF_FAKE_COUNT", str(count))
+    script = _fake_cloudflared(tmp_path, (
+        "import os, sys\n"
+        "open(os.environ['CF_FAKE_COUNT'], 'a').write('spawn\\n')\n"
+        "print('https://abc-def.trycloudflare.com', flush=True)\n"
+        "print('INF Registered tunnel connection', flush=True)\n"
+        "sys.exit(3)\n"))
+    monkeypatch.setattr(gwmod, "RESTART_BACKOFF", (0.1, 0.1, 0.1))
+    monkeypatch.setattr(gwmod, "PROBE_DEADLINE", 5.0)
+    mgr = _gateway_mgr(script)
+    mgr._dns_published = lambda host: False
+    try:
+        mgr.start([], tunnel=True, wait_seconds=0.2)
+        for _ in range(160):
+            if mgr._state == "off":
+                break
+            time.sleep(0.05)
+        spawns = count.read_text().count("spawn") if count.exists() else 0
+        assert mgr._state == "off"  # gave up instead of crash-looping forever
+        assert 2 <= spawns <= 6  # initial + bounded retries, not a tight loop
+        assert "repeatedly" in (mgr._last_error or "")
+    finally:
+        mgr.stop()
+
+
+def test_gateway_falls_back_to_http2_when_quic_blocked(tmp_path, monkeypatch):
+    from arena import gateway as gwmod
+    count = tmp_path / "argv.txt"
+    monkeypatch.setenv("CF_FAKE_COUNT", str(count))
+    script = _fake_cloudflared(tmp_path, (
+        "import os, time\n"
+        "open(os.environ['CF_FAKE_COUNT'], 'a').write(' '.join(__import__('sys').argv[1:]) + '\\n')\n"
+        "for _ in range(3):\n"
+        "    print('ERR Failed to dial a quic connection error=\"timeout\" connIndex=0', flush=True)\n"
+        "print('https://abc-def.trycloudflare.com', flush=True)\n"
+        "time.sleep(30)\n"))
+    monkeypatch.setattr(gwmod, "PROBE_DEADLINE", 5.0)
+    mgr = _gateway_mgr(script)
+    mgr._dns_published = lambda host: False
+    try:
+        mgr.start([], tunnel=True, wait_seconds=0.2)
+        seen = ""
+        for _ in range(160):
+            if count.exists():
+                seen = count.read_text()
+                if "--protocol http2" in seen:
+                    break
+            time.sleep(0.05)
+        assert "--protocol http2" in seen
+        assert mgr._tunnel_protocol == "http2"
+    finally:
+        mgr.stop()
+
+
 def test_workspace_preview_serves_inline_with_sandbox(web):
     appmod, c, _cfg, _use, _sent = web
     root = appmod._workspace_panel_path(".")[1]
