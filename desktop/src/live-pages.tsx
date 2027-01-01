@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Bar, Button, cn, EASE, Field, Icon, IconButton, inputCls, Mark, Rich, Segmented, Select, Switch, useApp } from "./ui";
 import { del, get, post, useGet } from "./api";
@@ -451,15 +451,48 @@ const Line = ({ title, desc, children }: any) => (
   </div>
 );
 export function RealGateway() {
-  const { toast, go } = useApp(),
+  const { s, set: appSet, toast, go } = useApp(),
     [d, load, put] = useGet("/api/gateway"),
-    [busy, setBusy] = useState(false);
-  if (!d) return <Wait>Checking the gateway</Wait>;
-  const st = d.session || {},
+    [busy, setBusy] = useState(false),
+    [lit, setLit] = useState(""),
+    allowRef = useRef<HTMLDivElement>(null),
+    sessionRef = useRef<HTMLDivElement>(null);
+  const st = d?.session || {},
     on = st.state === "on",
-    set = (x: any) => post("/api/settings", x).then(load, (e) => toast(e.message)),
-    chosen: string[] = d.chosen || (d.available || []).filter((x: any) => x.enabled).map((x: any) => x.name);
+    enabled = !!d?.enabled;
+  /* Keep the composer's gateway strip in step with this page. */
+  useEffect(() => {
+    if (d) appSet({ gateway: { active: on, state: st.state || "off", servers: (st.servers || []).length } });
+  }, [d, on, st.state]);
+  /* Arriving from the composer ("Go to gateway settings"): scroll to the
+     row that needs a hand, ring it, then move on to the session row once
+     the gateway is allowed. Clears itself, or when a session starts. */
+  useEffect(() => {
+    if (!s?.highlightGateway || !d) return;
+    const step = on || enabled ? "session" : "allow",
+      el = step === "allow" ? allowRef.current : sessionRef.current,
+      reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+    setLit(step);
+    if (step === "allow") el?.querySelector<HTMLElement>('[role="switch"]')?.focus({ preventScroll: true });
+    const timer = setTimeout(() => {
+      setLit("");
+      appSet({ highlightGateway: null });
+    }, 4500);
+    return () => clearTimeout(timer);
+  }, [s?.highlightGateway, d, on, enabled]);
+  if (!d) return <Wait>Checking the gateway</Wait>;
+  const set = (x: any) => post("/api/settings", x).then(load, (e) => toast(e.message)),
+    chosen: string[] = d.chosen || (d.available || []).filter((x: any) => x.enabled).map((x: any) => x.name),
+    reachable =
+      (d.workspace?.available && d.workspace.exposed) ||
+      (d.available || []).some((x: any) => x.enabled && chosen.includes(x.name)),
+    arrive = () => {
+      setLit("");
+      if (s?.highlightGateway) appSet({ highlightGateway: null });
+    };
   const flip = async () => {
+    arrive();
     setBusy(true);
     try {
       await post(on ? "/api/gateway/stop" : "/api/gateway/start");
@@ -478,29 +511,33 @@ export function RealGateway() {
         on.
       </p>
       <div>
-        <Line title="Allow the gateway">
-          <Switch
-            on={d.enabled}
-            label="Allow the gateway"
-            onChange={async (v: any) => {
-              put({ ...d, enabled: v });
-              if (!v && on) await post("/api/gateway/stop").catch(() => {});
-              set({ gateway_enabled: v });
-            }}
-          />
-        </Line>
-        <Line
-          title={on ? "Connected" : busy ? "Opening a private address" : "No session"}
-          desc={
-            on
-              ? `${st.pairing_code || st.pairing ? `Pairing code ${st.pairing_code || st.pairing}. ` : ""}It ends by itself when it isn't used.`
-              : "Nothing on this PC can be reached from outside."
-          }
-        >
-          <Button size="sm" kind={on ? "danger" : "outline"} disabled={!d.enabled || busy} onClick={flip}>
-            {on ? "Stop and revoke" : busy ? "Starting" : "Start a session"}
-          </Button>
-        </Line>
+        <div ref={allowRef} id="gateway-allow" className={cn(lit === "allow" && "-mx-2 rounded-[10px] px-2 gateway-highlight")}>
+          <Line title="Allow the gateway">
+            <Switch
+              on={d.enabled}
+              label="Allow the gateway"
+              onChange={async (v: any) => {
+                put({ ...d, enabled: v });
+                if (!v && on) await post("/api/gateway/stop").catch(() => {});
+                set({ gateway_enabled: v });
+              }}
+            />
+          </Line>
+        </div>
+        <div ref={sessionRef} id="gateway-session" className={cn(lit === "session" && "-mx-2 rounded-[10px] px-2 gateway-highlight")}>
+          <Line
+            title={on ? "Connected" : busy ? "Opening a private address" : "No session"}
+            desc={
+              on
+                ? "Arena Agent is handed the temporary address and pairing code privately — they never appear in your chat. It ends by itself when it isn't used."
+                : "Nothing on this PC can be reached from outside."
+            }
+          >
+            <Button size="sm" kind={on ? "danger" : "outline"} disabled={!d.enabled || busy} onClick={flip}>
+              {on ? "Stop and revoke" : busy ? "Starting" : "Start a session"}
+            </Button>
+          </Line>
+        </div>
       </div>
       <section>
         <h2 className="mb-1 text-[15px] font-semibold">What it can reach</h2>
@@ -518,7 +555,21 @@ export function RealGateway() {
             />
           </Line>
         ))}
-        {!d.workspace?.available && !d.available?.length && <p className="text-mute">Pick a folder or add a plugin first.</p>}
+        {!reachable && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+            <p className="min-w-0 flex-1 basis-60 text-mute">
+              Pick a folder or add a plugin first — otherwise the gateway has nothing on this PC to reach.
+            </p>
+            <div className="flex gap-2">
+              <Button size="sm" onClick={() => go({ name: "settings", page: "folder" })}>
+                Pick a folder
+              </Button>
+              <Button size="sm" kind="quiet" onClick={() => go({ name: "plugins" })}>
+                Browse plugins
+              </Button>
+            </div>
+          </div>
+        )}
       </section>
     </>
   );

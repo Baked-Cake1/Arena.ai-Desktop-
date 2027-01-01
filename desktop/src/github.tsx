@@ -121,6 +121,12 @@ export function RealGitHub({ onClose }: any) {
               <Button kind="primary" disabled={!s.repo || s.repo === "none"} onClick={onClose}>
                 Use this one
               </Button>
+              <Button
+                kind="quiet"
+                onClick={() => (set({ repo: "none", need: null, gatewayAsk: !s.gatewayPromptOff }), onClose())}
+              >
+                No repository
+              </Button>
               <Button kind="quiet" onClick={() => go(true)}>
                 Choose which ones it may use
               </Button>
@@ -158,7 +164,9 @@ export function RealGitHub({ onClose }: any) {
             <div>
               <h2 className="font-display text-[22px] leading-7">Connect GitHub</h2>
               <p className="mt-1 text-soft">
-                Arena Agent needs it to work on your projects. You approve it on GitHub's own page and can take it back at any time.
+                Recommended, not required: Arena Agent works on a copy of your project and sends changes back as a pull
+                request. Without GitHub it works in arena.ai's cloud instead. You approve it on GitHub's own page and
+                can take it back at any time.
               </p>
             </div>
             {err && (
@@ -171,8 +179,12 @@ export function RealGitHub({ onClose }: any) {
                 <Button kind="primary" size="lg" data-autofocus onClick={() => go()}>
                   Connect GitHub
                 </Button>
-                <Button kind="quiet" size="lg" onClick={() => (set({ repo: "none", need: null }), onClose())}>
-                  Work without a repository
+                <Button
+                  kind="quiet"
+                  size="lg"
+                  onClick={() => (set({ repo: "none", need: null, gatewayAsk: !s.gatewayPromptOff }), onClose())}
+                >
+                  Dismiss — work without a repository
                 </Button>
               </div>
             ) : (

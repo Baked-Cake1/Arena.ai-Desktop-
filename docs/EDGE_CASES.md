@@ -38,7 +38,7 @@ Thirty situations people run into, and what Arena Desktop does about each one.
 | 20 | You pick video | It switches to a battle, because arena.ai only makes video there. |
 | 21 | A model needs a paid plan | It shows a lock and can't be picked. |
 | 22 | arena.ai adds or removes a model | The list updates by itself, without an app update. |
-| 23 | Arena Agent has no GitHub access | You're asked to connect GitHub before you can type. |
+| 23 | Arena Agent has no GitHub access | GitHub is recommended, never required: press **Dismiss** and Arena Agent works in arena.ai's cloud with no repository. The gateway is offered next, and is also optional — chatting works without it, and the tunnel address and pairing code are handed to the agent privately, never shown in your chat. |
 
 ## Safety
 
