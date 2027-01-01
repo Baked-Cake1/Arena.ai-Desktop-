@@ -898,6 +898,9 @@ _R = [
      "Ask questions about any public GitHub repository."),
     ("context7_remote", "Context7", "Developer", "https://mcp.context7.com/mcp", "open", "context7.com",
      "Up-to-date library docs and code examples for your prompts."),
+    ("scriptnow", "ScriptNow", "Developer", "https://scriptnow.net/mcp", "oauth", "scriptnow.net",
+     "AI Roblox scripting connected to your live game: read the instance tree, run scripts in-game, "
+     "reuse scripts that already worked and look up the Roblox API. Sign in in your browser on first connect."),
     ("supabase_remote", "Supabase", "Data", "https://mcp.supabase.com/mcp", "oauth", "supabase.com",
      "Tables, SQL, migrations and logs of your Supabase projects."),
     ("neon", "Neon", "Data", "https://mcp.neon.tech/mcp", "oauth", "neon.tech",

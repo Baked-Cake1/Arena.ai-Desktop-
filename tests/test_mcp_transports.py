@@ -200,6 +200,19 @@ def test_presets_build_and_have_unique_ids(tmp_path, monkeypatch):
     assert x64["url"].endswith(":3000/mcp") and x64["headers"] == {"Authorization": "Bearer abc"}
 
 
+def test_scriptnow_preset_uses_oauth_remote_bridge(tmp_path, monkeypatch):
+    monkeypatch.setattr(connectors, "CONFIG_DIR", tmp_path)
+    preset = next(p for p in connectors.official_presets(Path(".")) if p["id"] == "scriptnow")
+    assert preset["name"] == "ScriptNow" and preset["kind"] == "remote" and preset["auth"] == "oauth"
+    name, entry = connectors.build_preset_entry("scriptnow", Path("."), {})
+    assert name == "scriptnow"
+    # mcp-remote performs the browser sign-in on first connect and keeps the token
+    assert entry["command"] == "npx"
+    assert entry["args"] == ["-y", "mcp-remote", "https://scriptnow.net/mcp"]
+    server = connectors.normalize_server_entry(name, entry)
+    assert server["transport"] == "stdio" and server["preset_id"] == "scriptnow"
+
+
 def test_client_offers_the_newest_protocol():
     assert PROTOCOL_VERSION == "2025-06-18"
 
