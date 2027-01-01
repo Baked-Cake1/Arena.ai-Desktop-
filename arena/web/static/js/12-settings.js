@@ -928,20 +928,26 @@
 
       wrap.appendChild(el('h3', { class: 'modal-section-title', text: 'App' }));
       const info = state.updateInfo;
+      const sources = state.updateInfoAll?.sources || info?.sources || (info ? { [info.source || 'plus']: info } : {});
+      const anyUpdate = visibleUpdateSources(sources).length > 0;
       const cfg = state.appSettings || {};
-      if (info?.update) {
+      if (anyUpdate) {
         wrap.appendChild(el('p', { class: 'setting-desc', text: `Version ${info.latest} is available (you have ${info.current}).` }));
       }
       const updActions = el('div', { class: 'setting-actions' });
-      if (info?.update && info?.url) {
-        updActions.appendChild(settingsActionButton(info.can_install ? `Update to ${info.latest}` : `Get ${info.latest}`, 'download', async () => {
-          if (info.can_install) openUpdateModal(info); else window.open(info.url, '_blank', 'noopener');
+      if (anyUpdate) {
+        updActions.appendChild(settingsActionButton('Review update', 'download', async () => {
+          openUpdateModal(sources);
         }, { variant: 'primary' }));
       }
       updActions.appendChild(settingsActionButton('Check for updates', 'refresh', async () => {
-        const fresh = await API.updateCheck(true);
-        state.updateInfo = fresh;
-        toast(fresh?.update ? `Version ${fresh.latest} is available.` : fresh?.error ? `Could not check: ${fresh.error}` : 'You are up to date.', fresh?.error ? 'warning' : 'info', 'Updates');
+        const fresh = await API.updateCheck(true, 'all');
+        state.updateInfoAll = fresh;
+        const lead = leadUpdateInfo(fresh);
+        state.updateInfo = lead;
+        const hasUpdate = visibleUpdateSources(fresh?.sources).length > 0;
+        const errText = lead?.error || fresh?.error;
+        toast(hasUpdate ? `Version ${lead.latest} is available.` : errText ? `Could not check: ${errText}` : 'You are up to date.', errText && !hasUpdate ? 'warning' : 'info', 'Updates');
         refreshPanel();
       }));
       wrap.appendChild(updActions);
@@ -958,8 +964,8 @@
       betaToggle.addEventListener('change', async () => {
         await API.saveSettings({ beta_updates: betaToggle.checked });
         state.appSettings = { ...(state.appSettings || {}), beta_updates: betaToggle.checked };
-        const fresh = await API.updateCheck(true).catch(() => null);
-        if (fresh) state.updateInfo = fresh;
+        const fresh = await API.updateCheck(true, 'all').catch(() => null);
+        if (fresh) { state.updateInfoAll = fresh; state.updateInfo = leadUpdateInfo(fresh); }
         toast(betaToggle.checked ? 'Beta channel on: pre-releases count as updates.' : 'Back to stable releases only.', 'info', 'Updates');
         refreshPanel();
       });

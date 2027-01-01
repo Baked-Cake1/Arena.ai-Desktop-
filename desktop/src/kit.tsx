@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
-import { Button, cn, Ctx, EASE, Icon, LogoCtx, Mark, useApp } from "./ui";
+import { Button, cn, Ctx, Dialog, EASE, Icon, LogoCtx, Mark, useApp } from "./ui";
 import { agentFor, allowed, CHATS, CONNECTORS, GROUPS0, MODES, SOURCES, TEXT } from "./data";
 import { DOCK0, DockGrid, fitOf, PARTS, RAIL, spotAt } from "./dock";
 import { Panel, Terminal, TitleBar } from "./shell";
@@ -12,7 +12,8 @@ import { Automations, Models, Plugins } from "./pages";
 import { Settings, SettingsNav } from "./settings";
 import { accentOf, iconURL, modeOf, paintIcon, themeVars } from "./themes";
 import { MARKS, markOf } from "./marks";
-import { LIVE } from "./api";
+import { get, LIVE, post } from "./api";
+import { defaultUpdateSource, updateSourceWarning, visibleUpdateSources } from "./update-sources";
 import { useEngine } from "./live";
 import { HumanCheck, RealSignIn } from "./real";
 import { RealAutomations } from "./live-pages";
@@ -246,9 +247,118 @@ const fresh = () => {
     highlightGateway: null,
     highlightComponent: null,
     cloudflaredUpdate: null,
+    updateMenu: null,
     gateway: null,
   };
 };
+
+/* "Where do you want to update from?" — offered whenever an update starts.
+   Only sources whose latest release is actually an update are listed; the
+   upstream row carries the warning that plus-only features will be gone,
+   shown while it is selected (before Update is pressed). Nothing downloads
+   until the user confirms here. */
+function UpdateSourceDialog({ menu, onClose }: any) {
+  const { toast } = useApp(),
+    list = visibleUpdateSources(menu?.sources || {}),
+    [sel, setSel] = useState<string | null>(() => defaultUpdateSource(menu?.sources || {})),
+    [job, setJob] = useState<any>(null),
+    info = list.find((x: any) => x.id === sel) || list[0],
+    pct = job?.total ? Math.round((job.done / job.total) * 100) : 0;
+  if (!list.length) return null;
+  const confirm = async () => {
+    if (!info || job) return;
+    if (!info.can_install) {
+      if (info.url) window.open(info.url, "_blank");
+      onClose();
+      return;
+    }
+    try {
+      await post("/api/update/download", { source: info.id });
+      for (;;) {
+        const j = await get("/api/update/status");
+        setJob(j);
+        if (j.state === "ready") {
+          await post("/api/update/apply", { source: info.id });
+          onClose();
+          // The installer/helper waits for the app to close, then opens the new one.
+          return void (window as any).desktop?.quit?.();
+        }
+        if (j.state === "error") throw new Error(j.error);
+        await new Promise((ok) => setTimeout(ok, 700));
+      }
+    } catch (e: any) {
+      setJob(null);
+      toast(e.message);
+    }
+  };
+  return (
+    <Dialog onClose={job ? undefined : onClose} label="Where do you want to update from?" width={480}>
+      <div className="p-5">
+        <h2 className="text-[16px] font-semibold">Where do you want to update from?</h2>
+        <p className="mt-1 text-pretty text-[13px] leading-5 text-soft">
+          Pick the release source. Only sources with a newer release are listed.
+        </p>
+        <div role="radiogroup" aria-label="Update source" className="mt-4 flex flex-col gap-2">
+          {list.map((x: any) => {
+            const picked = info?.id === x.id;
+            return (
+              <button
+                key={x.id}
+                type="button"
+                role="radio"
+                aria-checked={picked}
+                disabled={!!job}
+                onClick={() => setSel(x.id)}
+                className={cn(
+                  "flex cursor-pointer items-center gap-3 rounded-[10px] border p-3 text-left transition-colors",
+                  picked ? "border-line bg-s3" : "border-line-subtle bg-s1 hover:bg-s3",
+                )}
+              >
+                <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", picked ? "border-ochre" : "border-line")}>
+                  {picked && <span className="size-2 rounded-full bg-ochre" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">
+                    {x.label}
+                    {x.same_version ? " — newer build" : ""}
+                  </span>
+                  <span className="block truncate text-[12px] text-mute">
+                    {x.repo} · v{x.latest}
+                    {x.prerelease ? " · pre-release" : ""}
+                  </span>
+                </span>
+                {x.id === "upstream" && <Icon name="warn" size={15} className="shrink-0 text-ochre" />}
+              </button>
+            );
+          })}
+        </div>
+        {updateSourceWarning(info?.id) && (
+          <div className="mt-4 flex gap-2.5 rounded-[10px] bg-ochre-subtle p-3 text-[12.5px] leading-5" role="alert">
+            <Icon name="warn" size={15} className="mt-0.5 shrink-0 text-ochre" />
+            <p className="text-pretty">
+              <strong>Heads up:</strong> updating to Arena Desktop from upstream will remove all Arena
+              Desktop+ extra features — the Gateway, cloudflared tooling and other plus-only additions.
+              Your chats, settings and sign-in stay as they are.
+            </p>
+          </div>
+        )}
+        {job && (
+          <p className="mt-3 text-[12px] text-mute">
+            {job.state === "ready" ? "Installing and restarting…" : `Downloading, ${pct}%`}
+          </p>
+        )}
+        <div className="mt-5 flex justify-end gap-2">
+          <Button kind="quiet" disabled={!!job} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button kind="primary" disabled={!info || !!job} onClick={confirm}>
+            {job ? "Downloading" : info?.can_install ? `Update to ${info.label} ${info.latest}` : "Open download page"}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
 
 export function App({ screen = "home", theme, logo = "a", layout }: any) {
   const [s, setS] = useState<any>(() => {
@@ -298,6 +408,7 @@ export function App({ screen = "home", theme, logo = "a", layout }: any) {
       highlightGateway: null,
       highlightComponent: null,
       cloudflaredUpdate: null,
+      updateMenu: null,
       gatewayPromptOff: false,
       gateway: null,
       draft: "",
@@ -674,6 +785,9 @@ export function App({ screen = "home", theme, logo = "a", layout }: any) {
               {E && s.challenge && <HumanCheck key="check" />}
               {D?.kind === "rewind" && chat && <Rewind key="rw" i={D.i} onClose={close} />}
               {s.launch && s.prefs.intro && <Launch key={"launch" + s.launch} onDone={() => set({ launch: 0 })} />}
+              {s.updateMenu && (
+                <UpdateSourceDialog key="update-source" menu={s.updateMenu} onClose={() => set({ updateMenu: null })} />
+              )}
             </AnimatePresence>
             <div aria-live="polite" className="pointer-events-none absolute inset-x-0 top-14 z-[75] flex flex-col items-center gap-2 px-3">
               <AnimatePresence>

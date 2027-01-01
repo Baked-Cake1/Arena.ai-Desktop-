@@ -2921,6 +2921,134 @@ def test_beta_update_channel_and_elo(web, monkeypatch):
     assert c.get("/api/elo").get_json()["enabled"] is False
 
 
+def _fake_release(tag, sha="a" * 64):
+    # one asset per platform (same digest): pick_asset is per-platform
+    return {"tag_name": tag, "html_url": "https://example.invalid/rel", "body": "- Notes",
+            "assets": [{"name": name,
+                        "browser_download_url": "https://example.invalid/x",
+                        "size": 5, "digest": "sha256:" + sha}
+                       for name in ("Arena-Desktop.exe", "Arena-Desktop-linux-x86_64",
+                                    "Arena-Desktop-macos", "Arena-Desktop.AppImage")]}
+
+
+def _fake_github(monkeypatch, appmod, plus_tag, plus_sha, up_tag, up_sha, calls=None):
+    class R:
+        status_code = 200
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    def fake_get(url, *a, **k):
+        if calls is not None:
+            calls.append(url)
+        if "Baked-Cake1" in url:
+            return R(_fake_release(plus_tag, plus_sha))
+        return R(_fake_release(up_tag, up_sha))
+
+    monkeypatch.setattr(appmod.requests, "get", fake_get)
+
+
+def test_update_check_all_sources_and_default_plus(web, monkeypatch):
+    appmod, c, cfg, _use, _sent = web
+    appmod._update_cache.clear()
+    appmod._release_cache.clear()
+    monkeypatch.setattr(appmod, "APP_VERSION", "2.1.0")
+    cfg.update({"update_check": True, "beta_updates": False})
+    for key in ("update_seen_plus", "update_seen_upstream", "update_seen"):
+        cfg.pop(key, None)
+    calls = []
+    _fake_github(monkeypatch, appmod, "v9.9.9", "a" * 64, "v2.1.0", "b" * 64, calls)
+    body = c.get("/api/update-check?source=all&force=1").get_json()
+    assert body["sources"]["plus"]["update"] is True
+    assert body["sources"]["plus"]["latest"] == "9.9.9"
+    assert body["sources"]["plus"]["label"] == "Arena Desktop+"
+    assert body["sources"]["upstream"]["update"] is False  # same version as running
+    assert body["sources"]["upstream"]["label"] == "Arena Desktop"
+    assert any("Baked-Cake1" in u for u in calls) and any("PlayzAe" in u for u in calls)
+    # no source param -> the plus source alone, in the legacy shape
+    one = c.get("/api/update-check?force=1").get_json()
+    assert one["source"] == "plus" and one["update"] is True and one["latest"] == "9.9.9"
+    up = c.get("/api/update-check?source=upstream&force=1").get_json()
+    assert up["source"] == "upstream" and up["update"] is False
+    assert c.get("/api/update-check?source=nope").status_code == 400
+
+
+def test_update_seen_is_per_source_with_legacy_migration(web, monkeypatch):
+    appmod, c, cfg, _use, _sent = web
+    appmod._update_cache.clear()
+    appmod._release_cache.clear()
+    monkeypatch.setattr(appmod, "APP_VERSION", "2.1.0")
+    cfg.update({"update_check": True, "beta_updates": False})
+    # same version as running on both sources, different builds (sha)
+    _fake_github(monkeypatch, appmod, "v2.1.0", "a" * 64, "v2.1.0", "b" * 64)
+    cfg["update_seen_plus"] = {"version": "2.1.0", "sha": "z" * 64}  # replaced build -> update
+    cfg.pop("update_seen_upstream", None)
+    cfg["update_seen"] = {"version": "2.1.0", "sha": "b" * 64}  # legacy stamp = upstream seen
+    body = c.get("/api/update-check?source=all&force=1").get_json()
+    assert body["sources"]["plus"]["update"] is True
+    assert body["sources"]["upstream"]["update"] is False
+    # stamping upstream at apply-time mirrors into the legacy key too
+    cfg.pop("update_seen", None)
+    cfg["update_seen_upstream"] = {"version": "2.1.0", "sha": "b" * 64}
+    monkeypatch.setattr(appmod.updater, "apply", lambda: {"ok": True})
+
+    class _T:
+        def start(self):
+            pass
+
+    monkeypatch.setattr(appmod.threading, "Timer", lambda *a, **k: _T())
+    assert c.post("/api/update/apply", json={"source": "upstream"}).status_code == 200
+    assert cfg["update_seen"] == {"version": "2.1.0", "sha": "b" * 64}
+
+
+def test_update_download_and_apply_use_the_chosen_source(web, monkeypatch):
+    appmod, c, cfg, _use, _sent = web
+    appmod._update_cache.clear()
+    appmod._release_cache.clear()
+    monkeypatch.setattr(appmod, "APP_VERSION", "2.1.0")
+    cfg.update({"update_check": True, "beta_updates": False})
+    for key in ("update_seen_plus", "update_seen_upstream", "update_seen"):
+        cfg.pop(key, None)
+    _fake_github(monkeypatch, appmod, "v9.9.9", "a" * 64, "v2.1.0", "b" * 64)
+    assert c.get("/api/update-check?source=all&force=1").status_code == 200
+    captured = []
+    monkeypatch.setattr(appmod.updater, "start_download",
+                        lambda info, release: captured.append((info, release)) or {"ok": True})
+    assert c.post("/api/update/download", json={"source": "plus"}).status_code == 200
+    assert captured[0][0]["latest"] == "9.9.9" and captured[0][0]["source"] == "plus"
+    # upstream has no update -> refused; unknown source -> refused
+    assert c.post("/api/update/download", json={"source": "upstream"}).status_code == 400
+    assert c.post("/api/update/download", json={"source": "nope"}).status_code == 400
+    # apply stamps the chosen source only
+    monkeypatch.setattr(appmod.updater, "apply", lambda: {"ok": True})
+
+    class _T:
+        def start(self):
+            pass
+
+    monkeypatch.setattr(appmod.threading, "Timer", lambda *a, **k: _T())
+    cfg.pop("update_seen_plus", None)
+    up_before = cfg.get("update_seen_upstream")
+    assert c.post("/api/update/apply", json={"source": "plus"}).status_code == 200
+    assert cfg["update_seen_plus"] == {"version": "9.9.9", "sha": "a" * 64}
+    assert cfg.get("update_seen_upstream") == up_before  # plus apply leaves upstream's stamp alone
+
+
+def test_update_check_all_silent_when_checks_off(web, monkeypatch):
+    appmod, c, cfg, _use, _sent = web
+    cfg["update_check"] = False
+    calls = []
+    _fake_github(monkeypatch, appmod, "v9.9.9", "a" * 64, "v9.9.9", "b" * 64, calls)
+    body = c.get("/api/update-check?source=all&force=1").get_json()
+    assert body["enabled"] is False
+    assert body["sources"]["plus"]["update"] is False
+    assert body["sources"]["upstream"]["update"] is False
+    assert calls == []  # no network at all when checks are off
+
+
 def test_shell_refusal_and_idle_kill(monkeypatch, tmp_path):
     from arena import agent as agent_mod
     monkeypatch.setattr(agent_mod, "SHELL_IDLE_LIMIT", 1)

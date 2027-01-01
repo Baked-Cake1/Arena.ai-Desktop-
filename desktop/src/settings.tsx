@@ -1245,6 +1245,8 @@ function Updates() {
   const { toast } = useApp();
   const [c, setC] = useState(0),
     [open, setOpen] = useState<string | null>("2.0.0"),
+    [src, setSrc] = useState("plus"),
+    [pick, setPick] = useState(false),
     busy = c === 1;
   const V = [
     ["2.0.0", "Build 412", "Today", "New app built on Electron, with a new look, themes and panels you can move."],
@@ -1268,14 +1270,8 @@ function Updates() {
           </p>
         </div>
         {c === 2 ? (
-          <Button
-            kind="primary"
-            onClick={() => {
-              setC(0);
-              toast("Build 418 installs when you restart.");
-            }}
-          >
-            Restart and update
+          <Button kind="primary" onClick={() => setPick((o) => !o)}>
+            Choose update source
           </Button>
         ) : (
           <Button
@@ -1289,6 +1285,63 @@ function Updates() {
           </Button>
         )}
       </section>
+      {c === 2 && pick && (
+        <section>
+          <h2 className="mb-1 text-[15px] font-semibold">Where do you want to update from?</h2>
+          <p className="text-pretty text-soft">Only sources with a newer release are listed.</p>
+          <div role="radiogroup" aria-label="Update source" className="mt-3 flex flex-col gap-2">
+            {[
+              ["plus", "Arena Desktop+", "Baked-Cake1/Arena.ai-Desktop- · build 418"],
+              ["upstream", "Arena Desktop", "PlayzAe/arena.ai-desktop · v2.0.0"],
+            ].map(([id, n, d]) => (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={src === id}
+                onClick={() => setSrc(id)}
+                className={cn(
+                  "flex cursor-pointer items-center gap-3 rounded-[10px] border p-3 text-left transition-colors",
+                  src === id ? "border-line bg-s3" : "border-line-subtle bg-s1 hover:bg-s3",
+                )}
+              >
+                <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", src === id ? "border-ochre" : "border-line")}>
+                  {src === id && <span className="size-2 rounded-full bg-ochre" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{n}</span>
+                  <span className="block truncate text-[12px] text-mute">{d}</span>
+                </span>
+                {id === "upstream" && <Icon name="warn" size={15} className="shrink-0 text-ochre" />}
+              </button>
+            ))}
+          </div>
+          {src === "upstream" && (
+            <div className="mt-3 flex gap-2.5 rounded-[10px] bg-ochre-subtle p-3 text-[12.5px] leading-5" role="alert">
+              <Icon name="warn" size={15} className="mt-0.5 shrink-0 text-ochre" />
+              <p className="text-pretty">
+                <strong>Heads up:</strong> updating to Arena Desktop from upstream will remove all Arena
+                Desktop+ extra features. Your chats, settings and sign-in stay as they are.
+              </p>
+            </div>
+          )}
+          <div className="mt-4 flex justify-end gap-2">
+            <Button kind="quiet" onClick={() => setPick(false)}>
+              Cancel
+            </Button>
+            <Button
+              kind="primary"
+              onClick={() => {
+                setC(0);
+                setPick(false);
+                toast(src === "plus" ? "Build 418 (Arena Desktop+) installs when you restart." : "Arena Desktop 2.0.0 installs when you restart.");
+              }}
+            >
+              {src === "plus" ? "Update to Arena Desktop+ build 418" : "Update to Arena Desktop 2.0.0"}
+            </Button>
+          </div>
+        </section>
+      )}
       <section>
         <h2 className="mb-1 text-[15px] font-semibold">History</h2>
         <ol>

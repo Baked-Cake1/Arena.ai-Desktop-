@@ -231,7 +231,17 @@
     async updateApply() { return { ok: false, demo: true }; },
     async whatsNew() { return {}; },
     async clearWhatsNew() { return { ok: true }; },
-    async updateCheck() { await sleep(60); return { enabled: true, current: 'demo', latest: null, update: false, url: null, demo: true }; },
+    async updateCheck(force = false, source = 'all') {
+      await sleep(60);
+      const base = { current: 'demo', channel: 'stable', prerelease: false, error: null, same_version: false, can_install: false };
+      const sources = {
+        plus: { ...base, source: 'plus', label: 'Arena Desktop+', repo: 'Baked-Cake1/Arena.ai-Desktop-', latest: '2.0.1', update: true, url: 'https://github.com/Baked-Cake1/Arena.ai-Desktop-/releases', notes: ['Demo: plus build with the Gateway improvements.'] },
+        upstream: { ...base, source: 'upstream', label: 'Arena Desktop', repo: 'PlayzAe/arena.ai-desktop', latest: '2.0.0', update: true, url: 'https://github.com/PlayzAe/arena.ai-desktop/releases', notes: ['Demo: upstream release.'] },
+      };
+      const lead = sources.plus;
+      if (source === 'plus' || source === 'upstream') return { enabled: true, ...sources[source], demo: true };
+      return { enabled: true, current: 'demo', channel: 'stable', sources, ...lead, demo: true };
+    },
     async exportSettings() { await sleep(60); return { app: 'Arena Desktop', version: 1, config: {}, memory_global: demoStore.memoryGlobal || '', memory_workspace: demoStore.memoryWorkspace || '', mcp: null, demo: true }; },
     async importSettings(bundle = {}) { await sleep(60); if (typeof bundle.memory_global === 'string') demoStore.memoryGlobal = bundle.memory_global; return { ok: true, backup: 'demo', demo: true }; },
     async diagnostics() { await sleep(60); return { text: 'Arena Desktop (demo)\nDiagnostics are illustrative in demo mode.', demo: true }; },

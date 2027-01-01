@@ -11,7 +11,7 @@ const file = path.join(mkdtempSync(path.join(tmpdir(), "arena-ui-")), "logic.mjs
 await build({
   stdin: {
     contents:
-      'export { fitOf, DOCK0, RAIL } from "./src/dock"; export { read, math } from "./src/markdown"; export { shortPath } from "./src/ui"; export { doingNow } from "./src/kit"; export { groupsOf, moveChat } from "./src/sidebar"; export { accentOf, ratio } from "./src/themes"; export { treeOf } from "./src/files"; export { clock } from "./src/limit"; export { apply, saved, lane, textOf, sortCookies, pieces, prose, filesOf, contentsOf, withQuote, splitQuote, cite } from "./src/turns"; export { allowed, chosen, choose, CATALOG, agentFor, toolsFor, needOf, hintOf } from "./src/data"; export { reader } from "./src/api";',
+      'export { fitOf, DOCK0, RAIL } from "./src/dock"; export { read, math } from "./src/markdown"; export { shortPath } from "./src/ui"; export { doingNow } from "./src/kit"; export { groupsOf, moveChat } from "./src/sidebar"; export { accentOf, ratio } from "./src/themes"; export { treeOf } from "./src/files"; export { clock } from "./src/limit"; export { apply, saved, lane, textOf, sortCookies, pieces, prose, filesOf, contentsOf, withQuote, splitQuote, cite } from "./src/turns"; export { allowed, chosen, choose, CATALOG, agentFor, toolsFor, needOf, hintOf } from "./src/data"; export { reader } from "./src/api"; export { visibleUpdateSources, defaultUpdateSource, updateSourceWarning, leadUpdateSource } from "./src/update-sources";',
     resolveDir: process.cwd(),
     loader: "ts",
   },
@@ -58,6 +58,10 @@ const {
   textOf,
   sortCookies,
   reader,
+  visibleUpdateSources,
+  defaultUpdateSource,
+  updateSourceWarning,
+  leadUpdateSource,
 } = await import(pathToFileURL(file));
 const all = { side: true, panel: true, term: true };
 
@@ -431,6 +435,26 @@ test("GitHub never blocks the cloud agent; only a folder blocks building files",
   assert.equal(needOf({ ...s, agentOn: "local", folder: "app" }), null);
   assert.equal(needOf({ ...s, mode: "direct", type: "code", folder: null, useRepo: false }), "folder");
   assert.equal(needOf({ ...s, mode: "direct", type: "auto", folder: null }), null);
+});
+
+test("update sources: only sources with an update are offered, plus is the default", () => {
+  const both = { plus: { update: true, latest: "2.2.0" }, upstream: { update: true, latest: "2.1.5" } };
+  assert.deepEqual(visibleUpdateSources(both).map((s) => s.id), ["plus", "upstream"]);
+  assert.equal(defaultUpdateSource(both), "plus");
+  assert.deepEqual(visibleUpdateSources({ plus: { update: false }, upstream: { update: true } }).map((s) => s.id), ["upstream"]);
+  assert.equal(defaultUpdateSource({ plus: { update: false }, upstream: { update: true } }), "upstream");
+  assert.deepEqual(visibleUpdateSources({ plus: { update: true }, upstream: { update: false } }).map((s) => s.id), ["plus"]);
+  assert.equal(defaultUpdateSource({ plus: { update: false }, upstream: { update: false } }), null);
+  assert.deepEqual(visibleUpdateSources(null), []);
+  assert.equal(leadUpdateSource(both).id, "plus");
+  assert.equal(leadUpdateSource({ plus: { update: false, latest: "2.1.0" }, upstream: { update: true, latest: "2.1.5" } }).id, "upstream");
+});
+
+test("the features-gone warning shows only for upstream, never for plus", () => {
+  assert.equal(updateSourceWarning("upstream"), true);
+  assert.equal(updateSourceWarning("plus"), false);
+  assert.equal(updateSourceWarning(null), false);
+  assert.equal(updateSourceWarning(undefined), false);
 });
 
 test("the cloud agent may use tools through a live gateway session, folder or not", () => {
