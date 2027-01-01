@@ -948,7 +948,7 @@
       { title: 'Persistent Memory (MEMORY.md)', sub: 'Settings → Memory', action: function () { openSettings('memory'); } },
       { title: 'Scheduled Automations', sub: 'Settings → Automations', action: function () { openSettings('automations'); } },
       { title: 'Open Built-in Terminal (Ctrl+`)', sub: 'Workspace shell', action: function () { setTerminalOpen(true); } },
-      { title: 'Manage Connectors & 112 MCP Presets', sub: 'Connectors page', action: function () { openConnectorsPage(); } }
+      { title: 'Manage Connectors & 114 MCP Presets', sub: 'Connectors page', action: function () { openConnectorsPage(); } }
     ];
 
     var activeTab = 'all';
