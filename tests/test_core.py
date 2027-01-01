@@ -3259,10 +3259,26 @@ def test_gateway_injection_gating(web, monkeypatch):
     cfg.update({"gateway_enabled": True, "gateway_auto": True})
     assert appmod._gateway_injection({}) == "[gateway block]"
     assert appmod._gateway_injection({"tools": False}) == ""  # Workspace Sync off
+    # A session started by hand in Settings is honoured without auto-start:
     cfg["gateway_auto"] = False
-    assert appmod._gateway_injection({}) == ""
+    assert appmod._gateway_injection({}) == "[gateway block]"
     cfg.update({"gateway_enabled": False, "gateway_auto": True})
     assert appmod._gateway_injection({}) == ""
+
+    class OffMgr(FakeMgr):
+        started = []
+
+        def summary(self):
+            return {"state": "off"}
+
+        def start(self, servers, wait_seconds=0):
+            OffMgr.started.append(list(servers))
+
+    monkeypatch.setattr(appmod, "_gateway", lambda: OffMgr())
+    cfg.update({"gateway_enabled": True, "gateway_auto": False})
+    assert appmod._gateway_injection({}) == "" and OffMgr.started == []  # never starts one unasked
+    cfg["gateway_auto"] = True
+    assert appmod._gateway_injection({}) == "[gateway block]" and OffMgr.started == [["blender"]]
 
 
 def test_gateway_endpoints_require_optin(web):

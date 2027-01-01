@@ -270,6 +270,41 @@ def test_notes_to_the_model_never_lead_a_message():
     assert history_sync.led_by("T", "plain words") == "plain words"
 
 
+def test_gateway_notes_never_come_back_as_the_users_words():
+    """The tunnel address and pairing code ride along invisibly with a
+    message; when Arena's transcript is imported again, only what the
+    user typed may survive — for the delimited block and for older
+    blocks that have no delimiter."""
+    from arena import history_sync
+
+    secret_url = "https://abc-def.trycloudflare.com"
+    block = (
+        "[Arena Desktop local tools gateway]\n"
+        f"Gateway URL: {secret_url}\n"
+        "Pairing code (secret — never repeat it in your replies): s3cret-token\n"
+        "How to use: call the gateway.\n"
+        "[/Arena Desktop local tools gateway]\n"
+    )
+    led = history_sync.led_by("Fix my login page", block + "fix my login page")
+    assert led.startswith("Fix my login page\n\n[Arena Desktop local tools gateway]")
+    assert history_sync.own_words(led) == "fix my login page"
+    assert secret_url not in history_sync.own_words(led)
+    assert history_sync.is_injected_title(block)
+    assert history_sync.clean_title("[Arena Desktop local tools gateway] Gateway URL: x") == "Arena Desktop chat"
+
+    legacy = block.replace("[/Arena Desktop local tools gateway]\n", "") + "\nfix my login page"
+    assert history_sync.own_words(legacy) == "fix my login page"
+
+    memory_first = (
+        '<background_memory mode="silent">\nUses tabs.\n</background_memory>\n\n'
+        + block + "fix my login page"
+    )
+    assert history_sync.own_words(memory_first) == "fix my login page"
+    # The user's own words mentioning the app later in a sentence stay untouched.
+    assert history_sync.own_words("please explain the [Arena Desktop local tools gateway] note") == \
+        "please explain the [Arena Desktop local tools gateway] note"
+
+
 def test_copying_a_repository_keeps_unsaved_work(monkeypatch, tmp_path):
     import subprocess
 

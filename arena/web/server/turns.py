@@ -644,9 +644,14 @@ def _gateway_injection(data, cfg=None) -> str:
 
     Ensures the gateway session is running — starting a fresh tunnel when
     the previous one was stopped or expired (v5.6.1: also on continued
-    chats, not only new ones)."""
+    chats, not only new ones).
+
+    ``gateway_auto`` only decides whether a *new* tunnel may start on its
+    own. A session the user started by hand in Settings -> Gateway is
+    honoured either way: turning it on was the explicit opt-in, and the
+    desktop page offers no auto-start switch to pair it with."""
     cfg = cfg or load_config()
-    if not _gateway_enabled(cfg) or cfg.get("gateway_auto") is not True:
+    if not _gateway_enabled(cfg):
         return ""
     if (data or {}).get("tools") is False:
         return ""  # Workspace Sync is off in the composer
@@ -655,6 +660,8 @@ def _gateway_injection(data, cfg=None) -> str:
         return ""
     mgr = _gateway()
     if mgr.summary()["state"] != "on":
+        if cfg.get("gateway_auto") is not True:
+            return ""
         mgr.start(servers, wait_seconds=20)
     return mgr.injection_block()
 

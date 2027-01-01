@@ -41,12 +41,17 @@ def ui_selection(mode: Any, modality: Any) -> Tuple[str, str]:
     return ui_mode, ui_modality
 
 
+_GATEWAY_HEADER = "[Arena Desktop local tools gateway]"
+_GATEWAY_END = "[/Arena Desktop local tools gateway]"
+
+
 def is_injected_title(title: Any) -> bool:
     """True for titles Arena copied from the app's injected tool guide
     ("[Arena Desktop] The user is chatting ...", or "[System] You are Arena
     CLI ..." from older versions) instead of the user's words."""
     return str(title or "").strip().lower().startswith((
-        "[arena desktop]", "[arena cli]", "[system]",
+        "[arena desktop]", "[arena desktop local tools gateway]",
+        "[arena cli]", "[system]",
         "you are working as a coding agent inside arena desktop", "you are arena cli"))
 
 
@@ -64,6 +69,25 @@ def led_by(title: Any, content: str) -> str:
     return f"{title}\n\n{content}" if title and notes else content
 
 
+def _strip_gateway_block(text: str) -> str:
+    """The user's words after the app's gateway notes (which carry the
+    temporary tunnel address and pairing code), or the text unchanged
+    when it holds no such block. New blocks end at an explicit delimiter;
+    older ones (no delimiter) end at the first blank line, which the
+    block itself never contains."""
+    at = text.find(_GATEWAY_HEADER)
+    if at < 0 or at > 200:
+        return text
+    rest = text[at:]
+    lines = rest.splitlines()
+    if len(lines) < 2 or not lines[1].startswith("Gateway URL:"):
+        return text  # the header mentioned in the user's own sentence
+    if _GATEWAY_END in rest:
+        return rest.split(_GATEWAY_END, 1)[1]
+    _block, sep, tail = rest.partition("\n\n")
+    return tail if sep else ""
+
+
 def own_words(text: Any) -> str:
     """What the user typed, out of a message that also carries the app's notes to the model."""
     text = str(text or "")
@@ -72,6 +96,7 @@ def own_words(text: Any) -> str:
         return text
     if "</background_memory>" in text:
         text = text.split("</background_memory>", 1)[1]
+    text = _strip_gateway_block(text)
     for mark in ("\nUser message:\n", "[End of memory]"):
         if mark in text:
             text = text.split(mark, 1)[1]

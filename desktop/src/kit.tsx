@@ -209,6 +209,7 @@ const KEEP = [
   "repoOf",
   "branches",
   "personas",
+  "gatewayPromptOff",
 ];
 const remembered = () => {
   try {
@@ -241,6 +242,9 @@ const fresh = () => {
     prefs: { ...PREFS, background: false, ...m.prefs },
     firstRun: !m.setUp,
     need: null,
+    gatewayAsk: false,
+    highlightGateway: null,
+    gateway: null,
   };
 };
 
@@ -288,6 +292,10 @@ export function App({ screen = "home", theme, logo = "a", layout }: any) {
       palette: false,
       dialog: null,
       need: null,
+      gatewayAsk: false,
+      highlightGateway: null,
+      gatewayPromptOff: false,
+      gateway: null,
       draft: "",
       toasts: [],
       budget: 20,

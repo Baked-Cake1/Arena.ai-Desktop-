@@ -15,17 +15,38 @@ export const MODES = [
   { id: "agent", name: "Agent", icon: "terminal", desc: "Gets the work done for you.", head: "What should we build?" },
 ];
 export const AGENTS: any = {
-  cloud: { name: "Arena Agent", icon: "cloud", desc: "Works in arena.ai's cloud on a GitHub repository. Uses your daily credits." },
+  cloud: { name: "Arena Agent", icon: "cloud", desc: "Works in arena.ai's cloud. GitHub is recommended for a repository and pull requests. Uses your daily credits." },
   local: { name: "On this PC", icon: "cpu", desc: "Works in a folder on this computer, and asks before it changes things." },
 };
-/* Pressing "Agent" without GitHub connected starts the one that works in a folder on this PC. */
-export const agentFor = (s: any) => (s.source !== "arena" || (!s.github && s.repo !== "none") ? "local" : s.agentOn);
+/* Pressing "Agent" starts the cloud agent you picked even without GitHub:
+   a repository is recommended for it, never required. Own-key sources have
+   no arena.ai agent at all, so they get the one on this PC. */
+export const agentFor = (s: any) => (s.source !== "arena" ? "local" : s.agentOn || "cloud");
+/* What would stop a chat from starting. Only a place for the files can:
+   the cloud agent works in arena.ai's cloud with no repository at all. */
+export const needOf = (s: any) =>
+  s.mode === "agent" && s.agentOn === "cloud" && s.source === "arena"
+    ? null
+    : (s.mode === "agent" || s.type === "code") && !s.folder && !s.useRepo
+      ? "folder"
+      : null;
+/* The gentle nudge shown instead: GitHub is recommended, not required.
+   It never blocks typing or sending, and dismissing it (repo "none")
+   is remembered, so the nudge does not come back. */
+export const hintOf = (s: any) =>
+  s.mode === "agent" && s.agentOn === "cloud" && s.source === "arena" && s.repo !== "none" && !(s.github && s.repo)
+    ? "github"
+    : null;
 /* Whether the model may use tools. Plugins work without a folder, and an agent on this PC is nothing without its tools. */
 export const toolsFor = (s: any, mode: string) => {
   const agent = mode === "agent",
     cloud = agent && s.agentOn === "cloud" && s.source === "arena";
   if (agent && !cloud) return true;
-  return !!s.sync && (!!s.folder || (!cloud && Object.values(s.servers || {}).some(Boolean)));
+  /* The cloud agent reaches this PC through the workspace folder, or
+     through a gateway session the user turned on (plugins without a
+     folder). Without either, Workspace Sync has nothing to hand it. */
+  if (cloud) return !!s.sync && (!!s.folder || !!s.gateway?.active);
+  return !!s.sync && (!!s.folder || Object.values(s.servers || {}).some(Boolean));
 };
 /* The real catalogue, as arena.ai sent it to the app on 17 December 2026. */
 export const CATALOG: any[] = CAT as any[];

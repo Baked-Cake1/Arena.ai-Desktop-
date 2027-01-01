@@ -286,7 +286,7 @@ class GatewayManager:
                 match = _TUNNEL_URL.search(line or "")
                 if match and not self._url:
                     self._url = match.group(0)
-                    self._info(f"tunnel up: {self._url}")
+                    self._info("tunnel up")  # the address itself stays out of the log
                     threading.Thread(target=self._probe_tunnel, daemon=True).start()
         except Exception:
             pass
@@ -468,4 +468,5 @@ class GatewayManager:
             "computer. The user may be asked to approve individual calls in the app; "
             "if a call is denied, respect that and adjust your plan. Keep tool calls "
             "focused and batch related steps into one job.\n"
+            "[/Arena Desktop local tools gateway]\n"
         ).replace("{url}", self._url)

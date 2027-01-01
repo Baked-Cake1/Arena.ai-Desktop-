@@ -74,7 +74,7 @@ Everything is on the [releases page](https://github.com/PlayzAe/arena.ai-desktop
 
 ## What's new in 2.1
 
-- **The agent works on your PC again.** Press Agent and pick a folder. No GitHub account needed. This one uses the model you pick. Arena Agent, the one on arena.ai, still gets its model from arena.ai.
+- **The agent works on your PC again.** Press Agent and pick a folder. No GitHub account needed. This one uses the model you pick. Arena Agent, the one on arena.ai, still gets its model from arena.ai. GitHub is recommended for Arena Agent — for a repository and a pull request — but never required: dismiss the suggestion and it works in arena.ai's cloud, reaching this PC only if you turn the gateway on yourself.
 - **Compact works again**, and plugins stay on when no folder is picked.
 - **The installer works on Windows 11 26H2.** The old one installed the app and then said "That didn't work".
 - **Linux and Mac downloads.** The Mac one is a beta.

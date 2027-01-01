@@ -11,7 +11,7 @@ const file = path.join(mkdtempSync(path.join(tmpdir(), "arena-ui-")), "logic.mjs
 await build({
   stdin: {
     contents:
-      'export { fitOf, DOCK0, RAIL } from "./src/dock"; export { read, math } from "./src/markdown"; export { shortPath } from "./src/ui"; export { doingNow } from "./src/kit"; export { groupsOf, moveChat } from "./src/sidebar"; export { accentOf, ratio } from "./src/themes"; export { treeOf } from "./src/files"; export { clock } from "./src/limit"; export { apply, saved, lane, textOf, sortCookies, pieces, prose, filesOf, contentsOf, withQuote, splitQuote, cite } from "./src/turns"; export { allowed, chosen, choose, CATALOG, agentFor, toolsFor } from "./src/data"; export { reader } from "./src/api";',
+      'export { fitOf, DOCK0, RAIL } from "./src/dock"; export { read, math } from "./src/markdown"; export { shortPath } from "./src/ui"; export { doingNow } from "./src/kit"; export { groupsOf, moveChat } from "./src/sidebar"; export { accentOf, ratio } from "./src/themes"; export { treeOf } from "./src/files"; export { clock } from "./src/limit"; export { apply, saved, lane, textOf, sortCookies, pieces, prose, filesOf, contentsOf, withQuote, splitQuote, cite } from "./src/turns"; export { allowed, chosen, choose, CATALOG, agentFor, toolsFor, needOf, hintOf } from "./src/data"; export { reader } from "./src/api";',
     resolveDir: process.cwd(),
     loader: "ts",
   },
@@ -44,6 +44,8 @@ const {
   CATALOG,
   agentFor,
   toolsFor,
+  needOf,
+  hintOf,
   groupsOf,
   moveChat,
   accentOf,
@@ -406,10 +408,35 @@ test("plugins and the agent on this PC keep their tools without a folder", () =>
   assert.equal(toolsFor({ ...s, agentOn: "local", sync: false, servers: {} }, "agent"), true);
 });
 
-test("Agent starts on this PC until GitHub is connected", () => {
+test("Agent stays on the cloud agent without GitHub (recommended, not required)", () => {
   const s = { source: "arena", github: false, repo: "", agentOn: "cloud" };
-  assert.equal(agentFor(s), "local");
+  assert.equal(agentFor(s), "cloud");
   assert.equal(agentFor({ ...s, github: true }), "cloud");
   assert.equal(agentFor({ ...s, repo: "none" }), "cloud");
+  assert.equal(agentFor({ ...s, agentOn: undefined }), "cloud");
   assert.equal(agentFor({ ...s, github: true, source: "keys" }), "local");
+  assert.equal(agentFor({ ...s, agentOn: "local" }), "local");
+});
+
+test("GitHub never blocks the cloud agent; only a folder blocks building files", () => {
+  const s = { source: "arena", github: false, repo: "", agentOn: "cloud", mode: "agent", folder: null, useRepo: false };
+  assert.equal(needOf(s), null);
+  assert.equal(hintOf(s), "github");
+  assert.equal(hintOf({ ...s, repo: "none" }), null); // dismissed: it stays dismissed
+  assert.equal(hintOf({ ...s, github: true, repo: "PlayzAe/arena.ai-desktop" }), null); // a repository is picked
+  assert.equal(hintOf({ ...s, github: true, repo: "" }), "github"); // connected but nothing picked yet
+  assert.equal(hintOf({ ...s, agentOn: "local" }), null); // the PC agent asks for a folder instead
+  assert.equal(hintOf({ ...s, source: "keys" }), null);
+  assert.equal(needOf({ ...s, agentOn: "local" }), "folder");
+  assert.equal(needOf({ ...s, agentOn: "local", folder: "app" }), null);
+  assert.equal(needOf({ ...s, mode: "direct", type: "code", folder: null, useRepo: false }), "folder");
+  assert.equal(needOf({ ...s, mode: "direct", type: "auto", folder: null }), null);
+});
+
+test("the cloud agent may use tools through a live gateway session, folder or not", () => {
+  const s = { source: "arena", sync: true, folder: null, servers: { blender: true }, agentOn: "cloud", mode: "agent" };
+  assert.equal(toolsFor(s, "agent"), false);
+  assert.equal(toolsFor({ ...s, gateway: { active: true } }, "agent"), true);
+  assert.equal(toolsFor({ ...s, gateway: { active: true }, sync: false }, "agent"), false); // Workspace Sync off is still a no
+  assert.equal(toolsFor({ ...s, folder: "app" }, "agent"), true);
 });

@@ -23,6 +23,8 @@ import {
 import {
   AGENTS,
   agentFor,
+  hintOf,
+  needOf,
   CAPS,
   CATALOG,
   choose,
@@ -371,6 +373,12 @@ export function PlaceMenu({ children, side = "top" }: any) {
     if (!E && r.lock && !s.pulled[r.n])
       toast(`${r.n} is private and only on GitHub.`, "Copy it to this PC", () => set({ dialog: { kind: "pull", repo: r.n } }));
   };
+  /* No repository is a first-class choice for the cloud agent: it works
+     in arena.ai's cloud, and the gateway can hand it this PC instead. */
+  const noRepo = (close: any) => {
+    set({ repo: "none", need: null, gatewayAsk: !s.gatewayPromptOff });
+    close();
+  };
   return (
     <Menu side={side} width={310} label="Where to work" trigger={children}>
       {(close: any) => (
@@ -453,17 +461,40 @@ export function PlaceMenu({ children, side = "top" }: any) {
                   close();
                 }}
               />
+              {cloud && (
+                <>
+                  <Rule />
+                  <Item
+                    icon="message"
+                    title="No repository"
+                    desc="Works in arena.ai's cloud without GitHub"
+                    checked={s.repo === "none"}
+                    onClick={() => noRepo(close)}
+                  />
+                </>
+              )}
             </>
           ) : (
-            <Item
-              glyph={<Brand name="github" size={16} bare />}
-              title="Connect GitHub"
-              desc="Pick which repositories it may use"
-              onClick={() => {
-                set({ dialog: "github" });
-                close();
-              }}
-            />
+            <>
+              <Item
+                glyph={<Brand name="github" size={16} bare />}
+                title="Connect GitHub"
+                desc="Recommended — pick which repositories it may use"
+                onClick={() => {
+                  set({ dialog: "github" });
+                  close();
+                }}
+              />
+              {cloud && (
+                <Item
+                  icon="message"
+                  title="No repository"
+                  desc="Works in arena.ai's cloud without GitHub"
+                  checked={s.repo === "none"}
+                  onClick={() => noRepo(close)}
+                />
+              )}
+            </>
           )}
           {!cloud && (
             <>
@@ -484,17 +515,10 @@ export function PlaceMenu({ children, side = "top" }: any) {
     </Menu>
   );
 }
-export const needOf = (s: any) =>
-  s.mode === "agent" && s.agentOn === "cloud"
-    ? (s.github || s.repo === "none") && s.repo
-      ? null
-      : "repo"
-    : (s.mode === "agent" || s.type === "code") && !s.folder && !s.useRepo
-      ? "folder"
-      : null;
-function NeedPlace({ need }: any) {
-  const { s, set, E } = useApp(),
-    repo = need === "repo";
+/* A folder is the only thing a chat can truly need before it starts.
+   GitHub, by contrast, is only ever a recommendation for Arena Agent. */
+function NeedPlace() {
+  const { s, set, E } = useApp();
   return (
     <motion.div
       initial={{ opacity: 0, y: 14 }}
@@ -505,43 +529,121 @@ function NeedPlace({ need }: any) {
     >
       <Mark size={26} state="ask" />
       <div className="min-w-0 flex-1 basis-52">
-        <p className="font-semibold">{repo ? "Arena Agent needs a GitHub repository" : "Where should the files go?"}</p>
+        <p className="font-semibold">Where should the files go?</p>
         <p className="text-[12px] text-soft">
-          {repo
-            ? "It works on a copy of your project and sends the changes back as a pull request."
-            : "This chat builds real files, so it needs a folder before it starts. Any folder will do."}
+          This chat builds real files, so it needs a folder before it starts. Any folder will do.
         </p>
       </div>
       <div className="flex gap-2">
-        {repo && !s.github ? (
-          <Button size="sm" kind="primary" onClick={() => set({ dialog: "github" })}>
-            Connect GitHub
-          </Button>
-        ) : (
-          <PlaceMenu>
-            {({ props }: any) => (
-              <Button size="sm" kind="primary" {...props}>
-                {repo ? "Pick a repository" : "Pick a folder"}
-              </Button>
-            )}
-          </PlaceMenu>
-        )}
-        {repo && (
-          <Button size="sm" onClick={() => set({ need: null, agentOn: "local" })}>
-            Work on this PC instead
-          </Button>
-        )}
-        {!repo && E && s.home && (
+        <PlaceMenu>
+          {({ props }: any) => (
+            <Button size="sm" kind="primary" {...props}>
+              Pick a folder
+            </Button>
+          )}
+        </PlaceMenu>
+        {E && s.home && (
           <Button size="sm" title={s.home} onClick={() => E.useHome()}>
             Use my Arena Desktop folder
           </Button>
         )}
-        {!repo && (
-          <Button size="sm" kind="quiet" onClick={() => set({ need: null, type: "auto", mode: s.mode === "agent" ? "direct" : s.mode })}>
-            Just chat
-          </Button>
-        )}
+        <Button size="sm" kind="quiet" onClick={() => set({ need: null, type: "auto", mode: s.mode === "agent" ? "direct" : s.mode })}>
+          Just chat
+        </Button>
       </div>
+    </motion.div>
+  );
+}
+
+/* ---------- GitHub is recommended for Arena Agent, never required ---------- */
+function GitHubHint() {
+  const { s, set } = useApp();
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 10 }}
+      transition={{ duration: 0.24, ease: EASE }}
+      className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-line bg-s2 p-3.5"
+    >
+      <Mark size={26} state="idle" />
+      <div className="min-w-0 flex-1 basis-52">
+        <p className="flex flex-wrap items-center gap-2 font-semibold">
+          GitHub is recommended, not required
+          <motion.span
+            initial={{ opacity: 0, scale: 0.8 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.2, delay: 0.08, ease: EASE }}
+            className="rounded-full bg-laurel-subtle px-2 py-px text-[11px] font-medium text-laurel"
+          >
+            Recommended
+          </motion.span>
+        </p>
+        <p className="text-[12px] text-soft">
+          Connect it and Arena Agent works on a copy of your repository and sends changes back as a pull request.
+          Without it, Arena Agent still works in arena.ai's cloud — and through the gateway, on this PC.
+        </p>
+      </div>
+      <div className="flex gap-2">
+        <Button size="sm" kind="primary" onClick={() => set({ dialog: "github" })}>
+          Connect GitHub
+        </Button>
+        <Button
+          size="sm"
+          kind="quiet"
+          onClick={() => set({ repo: "none", need: null, gatewayAsk: !s.gatewayPromptOff })}
+        >
+          Dismiss
+        </Button>
+      </div>
+    </motion.div>
+  );
+}
+
+/* ---------- After dismissing GitHub: offer the gateway, never impose it ---------- */
+function GatewayPrompt() {
+  const { s, set, go } = useApp(),
+    on = !!s.gateway?.active || s.gateway?.state === "on";
+  const off = () => set({ gatewayAsk: false });
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 10 }}
+      transition={{ duration: 0.24, ease: EASE }}
+      className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-line bg-s2 p-3.5"
+    >
+      <Mark size={26} state={on ? "done" : "idle"} />
+      <div className="min-w-0 flex-1 basis-52">
+        <p className="font-semibold">{on ? "Gateway session on" : "Want Arena Agent to reach this PC?"}</p>
+        <p className="text-[12px] text-soft">
+          {on
+            ? "Arena Agent can use your folder and plugins through the gateway this session. Its temporary address and pairing code are handed over privately — they never appear in your chat."
+            : "The gateway lets Arena Agent use your folder and plugins on this computer through a temporary private address. It's off until you turn it on, and chatting works fine without it."}
+        </p>
+      </div>
+      {on ? (
+        <Button size="sm" kind="quiet" onClick={off}>
+          Got it
+        </Button>
+      ) : (
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            kind="primary"
+            onClick={() => {
+              set({ highlightGateway: true });
+              go({ name: "settings", page: "gateway" });
+            }}
+          >
+            Go to gateway settings
+          </Button>
+          <Button size="sm" kind="quiet" onClick={() => set({ gatewayAsk: false, gatewayPromptOff: true })}>
+            Not now
+          </Button>
+        </div>
+      )}
+      <IconButton icon="x" size={13} label="Dismiss" className="size-7" onClick={off} />
     </motion.div>
   );
 }
@@ -929,6 +1031,10 @@ export function Composer({ home }: any) {
       ping(s.prefs.sound); // it asks even in Bypass: nothing is written until there's a place for it
       return set({ need });
     }
+    /* Sending past the GitHub recommendation is a quiet "dismiss": the
+       chat goes to the cloud agent with no repository, and the gateway
+       offer follows it. Nothing is ever blocked on GitHub. */
+    if (!chat && hintOf(s) === "github") set({ repo: "none", gatewayAsk: !s.gatewayPromptOff });
     send(text.trim() || "Look at this.", A, B, { files, skills: skills.map((k) => k.id), quote: E && s.quote });
     if (E && s.quote) set({ quote: null });
     setText("");
@@ -956,13 +1062,11 @@ export function Composer({ home }: any) {
       go();
     }
   };
-  const need = s.need || (cloud && !s.github && s.repo !== "none" && !chat ? "repo" : null),
-    locked = need === "repo" && !s.github && s.repo !== "none",
+  const need = s.need === "folder" ? "folder" : null,
+    githubHint = !chat && !need && hintOf(s) === "github",
     total = skills.reduce((n, k) => n + k.size, 0),
     quiet = "flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[12px] text-mute hover:bg-s3 hover:text-ink";
-  const ph = locked
-    ? "Connect GitHub first, then describe what to build or fix"
-    : agent
+  const ph = agent
       ? "Describe what to build or fix"
       : chat
         ? "Ask a follow-up"
@@ -978,8 +1082,14 @@ export function Composer({ home }: any) {
   return (
     <div className="@container relative z-30 mx-auto w-full max-w-[760px]">
       {s.source === "arena" && s.limit > 0 && <LimitLine />}
-      <AnimatePresence initial={false}>
-        {need && <NeedPlace key="need" need={need} />}
+      <AnimatePresence initial={false} mode="wait">
+        {need ? (
+          <NeedPlace key="need" />
+        ) : githubHint ? (
+          <GitHubHint key="github-hint" />
+        ) : !chat && s.gatewayAsk ? (
+          <GatewayPrompt key="gateway-prompt" />
+        ) : null}
         {bad && (
           <motion.div
             key="bad"
@@ -1018,7 +1128,7 @@ export function Composer({ home }: any) {
       <div
         ref={box}
         onDragOver={(e) => {
-          if (locked || !e.dataTransfer.types.includes("Files")) return;
+          if (!e.dataTransfer.types.includes("Files")) return;
           e.preventDefault();
           setOver(true);
         }}
@@ -1085,8 +1195,7 @@ export function Composer({ home }: any) {
         <textarea
           ref={ref}
           value={text}
-          disabled={locked}
-          rows={home ? 2 : 1}
+                    rows={home ? 2 : 1}
           aria-label="Message"
           aria-expanded={!!menu}
           spellCheck={s.prefs.spell}
@@ -1124,7 +1233,7 @@ export function Composer({ home }: any) {
             width={250}
             label="Add"
             trigger={({ open, props }: any) => (
-              <IconButton icon="plus" label="Add files, skills or connectors" active={open} disabled={locked} {...props} />
+              <IconButton icon="plus" label="Add files, skills or connectors" active={open} {...props} />
             )}
           >
             {(close: any) => {
@@ -1247,11 +1356,11 @@ export function Composer({ home }: any) {
                   {cloud || s.useRepo ? <Brand name="github" size={13} bare /> : <Icon name="folder" size={13} />}
                   <span className="truncate">
                     {cloud
-                      ? s.repo === "none"
+                      ? s.repo === "none" || !s.repo
                         ? "No repository"
                         : s.github
                           ? s.repo
-                          : "Connect GitHub"
+                          : "No repository"
                       : s.useRepo
                         ? s.repo
                         : s.folder || "No folder"}

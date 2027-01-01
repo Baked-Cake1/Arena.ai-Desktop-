@@ -127,6 +127,7 @@ function make(now: any) {
       challenge: s.engine?.challenge || told.check ? o.challenge || { message: "" } : null, // a waiting answer knows before the status does
       ...(mode !== told.perm && { perm: (told.perm = mode) }),
       version: s.app_version,
+      gateway: s.gateway || o.gateway || null,
       chats: busy.size ? o.chats.map((c: any) => (busy.has(c.id) && !running.has(c.id) ? { ...c, state: "running" } : c)) : o.chats,
     }));
     told.paid = s.current_account_id;

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Bar,
@@ -1113,37 +1113,76 @@ function Usage() {
   );
 }
 function Gateway() {
-  const [on, setOn] = useState(false),
-    [st, setSt] = useState(0);
+  const { s, set } = useApp(),
+    [on, setOn] = useState(false),
+    [st, setSt] = useState(0),
+    [lit, setLit] = useState(""),
+    allowRef = useRef<HTMLDivElement>(null),
+    sessionRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (st === 1) {
       const t = setTimeout(() => setSt(2), 1500);
       return () => clearTimeout(t);
     }
   }, [st]);
+  /* Keep the composer's gateway strip in step with this demo page. */
+  useEffect(() => {
+    set({ gateway: { active: st === 2, state: st === 2 ? "on" : "off", servers: 3 } });
+  }, [st === 2]);
+  /* Arriving from the composer: ring "Allow the gateway" first, then the
+     session row once it's allowed. Same flow as the live page. */
+  useEffect(() => {
+    if (!s?.highlightGateway) return;
+    const step = on || st === 2 ? "session" : "allow",
+      el = step === "allow" ? allowRef.current : sessionRef.current,
+      reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+    setLit(step);
+    if (step === "allow") el?.querySelector<HTMLElement>('[role="switch"]')?.focus({ preventScroll: true });
+    const timer = setTimeout(() => {
+      setLit("");
+      set({ highlightGateway: null });
+    }, 4500);
+    return () => clearTimeout(timer);
+  }, [s?.highlightGateway, on, st === 2]);
   return (
     <>
       <Group note="Lets arena.ai's own agent reach the connectors and folder on this PC through a temporary, private address. It's off until you turn it on.">
-        <Row title="Allow the gateway">
-          <Switch
-            on={on}
-            label="Allow the gateway"
-            onChange={(v: any) => {
-              setOn(v);
-              if (!v) setSt(0);
-            }}
-          />
-        </Row>
-        <Row
-          title={st === 2 ? "Connected" : st === 1 ? "Opening a private address" : "No session"}
-          desc={
-            st === 2 ? "Pairing code 4 7 2 9. Ends after 45 idle minutes, or 8 hours." : "Nothing on this PC can be reached from outside."
-          }
-        >
-          <Button size="sm" kind={st === 2 ? "danger" : "outline"} disabled={!on || st === 1} onClick={() => setSt(st === 2 ? 0 : 1)}>
-            {st === 2 ? "Stop and revoke" : st === 1 ? "Starting" : "Start a session"}
-          </Button>
-        </Row>
+        <div ref={allowRef} id="gateway-allow" className={cn(lit === "allow" && "-mx-2 rounded-[10px] px-2 gateway-highlight")}>
+          <Row title="Allow the gateway">
+            <Switch
+              on={on}
+              label="Allow the gateway"
+              onChange={(v: any) => {
+                setOn(v);
+                if (!v) setSt(0);
+              }}
+            />
+          </Row>
+        </div>
+        <div ref={sessionRef} id="gateway-session" className={cn(lit === "session" && "-mx-2 rounded-[10px] px-2 gateway-highlight")}>
+          <Row
+            title={st === 2 ? "Connected" : st === 1 ? "Opening a private address" : "No session"}
+            desc={
+              st === 2
+                ? "Arena Agent is handed its pairing code privately — it never appears in your chat. Ends after 45 idle minutes, or 8 hours."
+                : "Nothing on this PC can be reached from outside."
+            }
+          >
+            <Button
+              size="sm"
+              kind={st === 2 ? "danger" : "outline"}
+              disabled={!on || st === 1}
+              onClick={() => {
+                setLit("");
+                if (s?.highlightGateway) set({ highlightGateway: null });
+                setSt(st === 2 ? 0 : 1);
+              }}
+            >
+              {st === 2 ? "Stop and revoke" : st === 1 ? "Starting" : "Start a session"}
+            </Button>
+          </Row>
+        </div>
       </Group>
       <Group title="What it can reach">
         <Pref k="g1" init title="Filesystem connector" />

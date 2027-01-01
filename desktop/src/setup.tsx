@@ -417,7 +417,7 @@ export function GitHubConnect({ onClose }: any) {
               <p className="mt-1 text-soft">
                 {st === "wait"
                   ? "A GitHub page opened in your browser. Sign in with the account you want, then come back here."
-                  : "Arena Agent works on a private copy of your project and sends changes back as a pull request."}
+                  : "Recommended, not required. Arena Agent works on a private copy of your project and sends changes back as a pull request — or in arena.ai's cloud, with no repository at all."}
               </p>
             </div>
             <ul className="flex flex-col gap-2 text-soft">
@@ -433,8 +433,11 @@ export function GitHubConnect({ onClose }: any) {
               </li>
             </ul>
             <div className="flex justify-end gap-2">
-              <Button kind="quiet" onClick={onClose}>
-                Not now
+              <Button
+                kind="quiet"
+                onClick={() => (set({ repo: "none", need: null, gatewayAsk: !s.gatewayPromptOff }), onClose())}
+              >
+                Dismiss
               </Button>
               <Button kind="primary" data-autofocus disabled={st === "wait"} onClick={() => setSt("wait")}>
                 {st === "wait" ? "Waiting for GitHub" : "Continue on GitHub"}
@@ -546,8 +549,11 @@ export function PullDown({ repo, branch, onClose }: any) {
               If you've edited the same files, yours are kept. The agent's version stays on its own branch and you choose.
             </p>
             <div className="flex justify-end gap-2">
-              <Button kind="quiet" onClick={onClose}>
-                Not now
+              <Button
+                kind="quiet"
+                onClick={() => (set({ repo: "none", need: null, gatewayAsk: !s.gatewayPromptOff }), onClose())}
+              >
+                Dismiss
               </Button>
               <Button kind="primary" data-autofocus icon="pull" onClick={() => setSt(1)}>
                 {have ? "Update" : "Copy to this PC"}

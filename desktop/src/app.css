@@ -138,5 +138,10 @@
 @media (prefers-reduced-motion:reduce) { .arena *, .arena *::before { animation-duration:1ms !important; animation-iteration-count:1 !important; transition-duration:1ms !important; } }
 .arena .fade-end { overflow:hidden; white-space:nowrap; mask-image:linear-gradient(90deg,#000 calc(100% - 22px),transparent); }
 .arena .pal [class*="max-h-"] { max-height:min(420px,56vh); }
+/* A row the app wants you to notice (arriving from the composer's
+   "Go to gateway settings"): a steady outline, with a soft pulse unless
+   motion is reduced, in which case the outline simply stays. */
+@keyframes gateway-ring { 0%,100% { box-shadow:0 0 0 3px var(--s1), 0 0 0 5px transparent } 50% { box-shadow:0 0 0 3px var(--s1), 0 0 0 7px var(--laurel-line) } }
+.gateway-highlight { border-radius:10px; outline:2px solid var(--laurel-line); outline-offset:4px; animation:gateway-ring 1s ease-in-out 3; }
 @keyframes merge-flow { from { stroke-dashoffset:33 } to { stroke-dashoffset:0 } }
 .arena .merge-flow { animation:merge-flow .55s linear infinite; opacity:.9; }
